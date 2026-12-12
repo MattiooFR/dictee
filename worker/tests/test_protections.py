@@ -70,3 +70,37 @@ def test_mise_a_jour_reversible(tmp_path, echec):
         activer(fichier, plist(nouveau), executer)
         assert plistlib.loads(actif)['EnvironmentVariables']['DICTEE_ROOT'] == str(nouveau)
         assert fichier.with_suffix('.precedent').read_bytes() == ancien
+
+
+@pytest.mark.parametrize('erreur_transitoire', [False, True])
+def test_activation_attend_la_disparition_du_service(tmp_path, erreur_transitoire):
+    ancien = plist(tmp_path / 'ancien')
+    nouveau = plist(tmp_path / 'nouveau')
+    fichier = tmp_path / 'agent.plist'
+    fichier.write_bytes(ancien)
+    polls = 0
+    essais = 0
+    actif = ancien
+
+    def executer(args, **kwargs):
+        nonlocal polls, essais, actif
+        if args[0] == 'plutil':
+            return
+        if args[1] == 'print':
+            if polls:
+                polls -= 1
+                return subprocess.CompletedProcess(args, 0)
+            return subprocess.CompletedProcess(args, int(actif is None))
+        if args[1] == 'bootout':
+            actif = None
+            polls = 2
+        if args[1] == 'bootstrap':
+            essais += 1
+            if polls or (erreur_transitoire and essais == 1):
+                raise subprocess.CalledProcessError(5, args)
+            actif = fichier.read_bytes()
+
+    activer(fichier, nouveau, executer)
+    assert actif == nouveau
+    assert essais == (2 if erreur_transitoire else 1)
+    assert fichier.with_suffix('.precedent').read_bytes() == ancien

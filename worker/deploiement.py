@@ -6,6 +6,7 @@ import plistlib
 import subprocess
 import sys
 import tempfile
+import time
 
 from integrite import manifeste, verifier_paquets
 from moteur import MODELES, modele_local
@@ -65,6 +66,21 @@ def valider(racine, ancien=None):
 def activer(fichier, contenu, executer=subprocess.run):
     domaine = f'gui/{os.getuid()}'
     service = f'{domaine}/{ETIQUETTE}'
+
+    def present():
+        return executer(['launchctl', 'print', service], capture_output=True).returncode == 0
+
+    def charger():
+        commande = ['launchctl', 'bootstrap', domaine, str(fichier)]
+        try:
+            executer(commande, check=True)
+        except subprocess.CalledProcessError as exc:
+            # launchd peut encore refuser le nouveau service juste après son retrait.
+            if exc.returncode != 5 or present():
+                raise
+            time.sleep(0.5)
+            executer(commande, check=True)
+
     precedent = fichier.read_bytes() if fichier.exists() else None
     if plistlib.loads(contenu).get('Label') != ETIQUETTE:
         raise ValueError('Identifiant de LaunchAgent inattendu')
@@ -80,10 +96,16 @@ def activer(fichier, contenu, executer=subprocess.run):
         if precedent:
             ecrire(sauvegarde, precedent)
         ecrire(fichier, contenu)
-        charge = executer(['launchctl', 'print', service], capture_output=True).returncode == 0
+        charge = present()
         if charge:
             executer(['launchctl', 'bootout', service], check=True)
-        executer(['launchctl', 'bootstrap', domaine, str(fichier)], check=True)
+            # bootout est asynchrone. Le même identifiant reste occupé durant l’arrêt.
+            limite = time.monotonic() + 15
+            while present():
+                if time.monotonic() >= limite:
+                    raise TimeoutError('Le service Dictée ne s’est pas arrêté dans le délai prévu.')
+                time.sleep(0.1)
+        charger()
     except BaseException:
         if retour is not None:
             ecrire(sauvegarde, retour)
@@ -91,8 +113,8 @@ def activer(fichier, contenu, executer=subprocess.run):
             sauvegarde.unlink(missing_ok=True)
         if precedent:
             ecrire(fichier, precedent)
-            if charge and executer(['launchctl', 'print', service], capture_output=True).returncode != 0:
-                executer(['launchctl', 'bootstrap', domaine, str(fichier)], check=True)
+            if charge and not present():
+                charger()
         else:
             fichier.unlink(missing_ok=True)
         raise
