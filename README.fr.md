@@ -1,5 +1,11 @@
 # Dictée
 
+[Télécharger la bêta Windows x64](https://github.com/MattiooFR/dictee/releases/tag/windows-v0.1.0-beta.1)
+
+**Sur Windows ?** Consulte le [guide de la bêta Windows x64](windows/README.md).
+Maintiens **F8** pour dicter en français avec le moteur Windows ou Whisper local.
+Cette première version reste à valider sur PC. Le guide ci-dessous concerne le Mac.
+
 *[English version](README.md)*
 
 Dictée vocale globale sur macOS, 100 % locale. Maintiens **⌘ droite**, parle,
