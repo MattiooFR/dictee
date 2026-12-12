@@ -90,3 +90,21 @@ def vocabulaire(chemin, maximum_termes=MAXIMUM_TERMES, encoder=None):
             prompt = "Vocabulaire : " + ", ".join(termes) + "." if termes else ""
             avertissement = "vocabulaire tronqué à 223 tokens Whisper"
     return prompt, avertissement
+
+
+def nettoyer_segments(segments):
+    """Une formule courante ne suffit pas à rejeter un segment vocal fiable."""
+    gardes = []
+    for segment in segments:
+        texte = segment['text'].strip()
+        n = normaliser(texte)
+        if not n or est_repetition(texte):
+            continue
+        suspect = n in PHRASES_PARASITES or (
+            n.startswith(('sous titre', 'sous titreur', 'sous titrage', 'soustitreur'))
+            and any(site in n for site in SIGNATURES))
+        if suspect and (segment.get('no_speech_prob', 0) >= 0.6
+                        or segment.get('avg_logprob', 0) < -1):
+            continue
+        gardes.append(texte)
+    return ' '.join(gardes)

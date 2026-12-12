@@ -5,7 +5,11 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 IDENTITE="Dictee Dev"
-APP="Dictee.app"
+APP="${1:-Dictee.app}"
+if [[ "$APP" != "Dictee.app" && ( "$APP" != */Dictee.app || -e "$APP" ) ]]; then
+  echo "Destination de compilation invalide ou occupée" >&2
+  exit 1
+fi
 
 # Sans -v : un certificat racine auto-signé n'est jamais « approuvé »
 # (CSSMERR_TP_NOT_TRUSTED) et -v l'écarterait. L'approbation sert à *vérifier*
@@ -22,7 +26,9 @@ fi
 
 swift build -c release
 
-rm -rf "$APP"
+if [[ "$APP" == "Dictee.app" && -e "$APP" ]]; then
+  mv "$APP" "$(mktemp -d "${TMPDIR:-/tmp}/dictee-build.XXXXXXXX")/Dictee.app"
+fi
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp .build/release/Dictee "$APP/Contents/MacOS/Dictee"
 cp Ressources/Info.plist "$APP/Contents/Info.plist"

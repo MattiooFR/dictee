@@ -30,6 +30,7 @@ final class BoutonLigne: NSButton {
 
 /// Fenêtre de consultation des dictées. Ne colle rien elle-même : elle délègue
 /// via `surRecoller`, pour rester ignorante du mécanisme de collage.
+@MainActor
 public final class FenetreHistorique: NSObject, NSTableViewDataSource,
                                       NSTableViewDelegate, NSSearchFieldDelegate,
                                       AVAudioPlayerDelegate {
@@ -40,12 +41,16 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
     private var fenetre: NSWindow?
     private var table = TableHistorique()
     private var recherche = NSSearchField()
+    private var requete = 0
+    private let message = NSTextField(wrappingLabelWithString: "")
+    private let apercu = NSTextView()
     private var affichees: [Dictee] = []
     /// Application au premier plan au moment de l'ouverture : c'est là que le
     /// texte devra retourner.
-    private var appPrecedente: NSRunningApplication?
+    private var appPrecedente: Destination?
 
-    public var surRecoller: ((String, NSRunningApplication?) -> Void)?
+    var surSuppression: (() -> Void)?
+    var surRecoller: ((String, Destination?) -> Void)?
 
     public init(historique: Historique, archive: ArchiveAudio) {
         self.historique = historique
@@ -54,7 +59,7 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
     }
 
     public func ouvrir() {
-        appPrecedente = NSWorkspace.shared.frontmostApplication
+        appPrecedente = Destination.actuelle()
         if fenetre == nil { construire() }
         rafraichir()
         // Un agent (LSUIElement) peut activer une fenêtre : c'est nécessaire
@@ -71,10 +76,11 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
                          styleMask: [.titled, .closable, .resizable],
                          backing: .buffered, defer: false)
         f.title = "Dictée — historique"
+        f.contentMinSize = NSSize(width: 320, height: 300)
         f.center()
         f.isReleasedWhenClosed = false
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: f,
-                                               queue: .main) { [weak self] _ in self?.arreterLecture() }
+                                               queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.arreterLecture() } }
 
         recherche.placeholderString = "rechercher…"
         recherche.delegate = self
@@ -82,9 +88,11 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
 
         let colonne = NSTableColumn(identifier: .init("dictee"))
         colonne.resizingMask = .autoresizingMask
+        table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
         table.addTableColumn(colonne)
+        table.sizeLastColumnToFit()
         table.headerView = nil
-        table.rowHeight = 26
+        table.rowHeight = 28
         table.dataSource = self
         table.delegate = self
         table.target = self
@@ -95,18 +103,17 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
         table.surEntree = { [weak self] i in
             guard let self, i < affichees.count else { return }
             let texte = affichees[i].texte
-            fenetre?.orderOut(nil)
+            fermer()
             surRecoller?(texte, appPrecedente)
         }
         table.surSuppression = { [weak self] i in
             guard let self, i < affichees.count else { return }
             let id = affichees[i].id
             if idEnLecture == id { arreterLecture() }
-            try? historique.supprimer(id: id)
-            try? archive.supprimer(id)
-            rafraichir()
+            surSuppression?()
+            supprimer(id: id)
         }
-        table.surEchappement = { [weak self] in self?.fenetre?.orderOut(nil) }
+        table.surEchappement = { [weak self] in self?.fermer() }
 
         let defilement = NSScrollView()
         defilement.documentView = table
@@ -116,6 +123,23 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
         let contenu = NSView()
         contenu.addSubview(recherche)
         contenu.addSubview(defilement)
+        message.translatesAutoresizingMaskIntoConstraints = false
+        message.textColor = .secondaryLabelColor
+        message.font = .systemFont(ofSize: 12)
+        contenu.addSubview(message)
+        let detail = NSScrollView()
+        detail.translatesAutoresizingMaskIntoConstraints = false
+        detail.hasVerticalScroller = true
+        apercu.isEditable = false
+        apercu.isSelectable = true
+        apercu.isRichText = false
+        apercu.font = .systemFont(ofSize: 14)
+        apercu.textContainerInset = NSSize(width: 6, height: 6)
+        apercu.autoresizingMask = [.width]
+        apercu.textContainer?.widthTracksTextView = true
+        apercu.setAccessibilityLabel("Texte complet")
+        detail.documentView = apercu
+        contenu.addSubview(detail)
         NSLayoutConstraint.activate([
             recherche.topAnchor.constraint(equalTo: contenu.topAnchor, constant: 10),
             recherche.leadingAnchor.constraint(equalTo: contenu.leadingAnchor, constant: 10),
@@ -123,15 +147,62 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
             defilement.topAnchor.constraint(equalTo: recherche.bottomAnchor, constant: 10),
             defilement.leadingAnchor.constraint(equalTo: contenu.leadingAnchor),
             defilement.trailingAnchor.constraint(equalTo: contenu.trailingAnchor),
-            defilement.bottomAnchor.constraint(equalTo: contenu.bottomAnchor),
+            message.topAnchor.constraint(equalTo: defilement.bottomAnchor, constant: 6),
+            message.leadingAnchor.constraint(equalTo: recherche.leadingAnchor),
+            message.trailingAnchor.constraint(equalTo: recherche.trailingAnchor),
+            detail.topAnchor.constraint(equalTo: message.bottomAnchor, constant: 6),
+            detail.bottomAnchor.constraint(equalTo: contenu.bottomAnchor, constant: -10),
+            detail.leadingAnchor.constraint(equalTo: recherche.leadingAnchor),
+            detail.trailingAnchor.constraint(equalTo: recherche.trailingAnchor),
+            detail.heightAnchor.constraint(equalToConstant: 86),
         ])
         f.contentView = contenu
         fenetre = f
     }
 
-    private func rafraichir() {
-        affichees = historique.rechercher(recherche.stringValue)
-        table.reloadData()
+    func rafraichir(alerte: String? = nil) {
+        guard fenetre != nil else { return }
+        requete += 1
+        let version = requete, filtre = recherche.stringValue
+        message.stringValue = "Chargement…"
+        historique.rechercher(filtre) { [weak self] resultat in
+            guard let self, version == requete else { return }
+            apercu.string = ""
+            table.deselectAll(nil)
+            affichees = (try? resultat.get()) ?? []
+            table.reloadData()
+            if case .failure = resultat {
+                message.stringValue = "Lecture impossible. Vérifiez les droits du dossier."
+            } else if let alerte {
+                message.stringValue = alerte
+            } else if affichees.isEmpty {
+                message.stringValue = filtre.isEmpty ? "Aucune dictée enregistrée." : "Aucun résultat. Effacez la recherche pour tout voir."
+            } else {
+                message.stringValue = "Clic · copier      ↩ · recoller      ⌫ · supprimer"
+            }
+        }
+    }
+
+    func fermer() {
+        arreterLecture()
+        fenetre?.orderOut(nil)
+    }
+
+    private func supprimer(id: String) {
+        let h = historique, a = archive
+        Task {
+            let ok = await Task.detached { () -> Bool in
+                do { try h.nettoyer(archive: a, id: id); return true }
+                catch { return false }
+            }.value
+            rafraichir(alerte: ok ? nil : "Suppression incomplète. Réessayez ou vérifiez les droits du dossier.")
+        }
+    }
+
+    public func tableViewSelectionDidChange(_ notification: Notification) {
+        let i = table.selectedRow
+        apercu.string = affichees.indices.contains(i) ? affichees[i].texte : ""
+        apercu.scrollRangeToVisible(NSRange(location: 0, length: 0))
     }
 
     // ── source de données ─────────────────────────────────────────────────
@@ -149,6 +220,8 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
         heure.translatesAutoresizingMaskIntoConstraints = false
 
         let texte = NSTextField(labelWithString: d.texte)
+        texte.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        texte.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         texte.lineBreakMode = .byTruncatingTail
         texte.translatesAutoresizingMaskIntoConstraints = false
 
@@ -171,7 +244,9 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
         let copier = bouton("waveform", "Copier l’audio (⌘V pour l’envoyer, ou glisser la ligne)",
                             d.id, #selector(copierAudio(_:)))
         let boutons = NSStackView(views: [ecouter, copier])
-        boutons.spacing = 2
+        boutons.spacing = 4
+        boutons.distribution = .fillEqually
+        boutons.widthAnchor.constraint(equalToConstant: 48).isActive = true
         boutons.translatesAutoresizingMaskIntoConstraints = false
         cellule.addSubview(boutons)
         NSLayoutConstraint.activate([
@@ -184,6 +259,8 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
 
     private func bouton(_ symbole: String, _ aide: String, _ id: String, _ action: Selector) -> BoutonLigne {
         let b = BoutonLigne()
+        b.setAccessibilityLabel(aide)
+        b.heightAnchor.constraint(equalToConstant: 22).isActive = true
         b.image = NSImage(systemSymbolName: symbole, accessibilityDescription: aide)
         b.bezelStyle = .accessoryBarAction
         b.isBordered = false
@@ -216,8 +293,10 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
 
     @objc private func clicLigne() {
         guard table.clickedRow >= 0, table.clickedRow < affichees.count else { return }
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(affichees[table.clickedRow].texte, forType: .string)
+        let revision = NSPasteboard.general.clearContents()
+        if NSPasteboard.general.setString(affichees[table.clickedRow].texte, forType: .string) {
+            appPrecedente?.revision = revision
+        }
     }
 
     @objc private func copierAudio(_ b: BoutonLigne) {
@@ -230,24 +309,9 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
         }
     }
 
-    /// Copie temporaire au nom lisible : le destinataire voit « Dictée 20 oct 20h17.wav »,
-    /// pas l'identifiant interne. L'archive, elle, reste privée.
     private func copieAEnvoyer(_ d: Dictee) -> URL? {
-        guard let source = archive.fichier(d.id) else { return nil }
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "fr_FR")
-        f.dateFormat = "d MMM HH'h'mm"
-        let dossier = FileManager.default.temporaryDirectory.appendingPathComponent("dictee-envoi-\(d.id)")
-        let cible = dossier.appendingPathComponent("Dictée \(f.string(from: d.date)).wav")
-        do {
-            try FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
-            if FileManager.default.fileExists(atPath: cible.path) { try FileManager.default.removeItem(at: cible) }
-            try FileManager.default.copyItem(at: source, to: cible)
-            return cible
-        } catch {
-            journaliser("copie audio impossible : \(error)")
-            return nil
-        }
+        do { return try archive.exporter(d) }
+        catch { message.stringValue = "Copie audio impossible."; return nil }
     }
 
     @objc private func basculerLecture(_ b: BoutonLigne) {

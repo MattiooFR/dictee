@@ -8,8 +8,8 @@ public enum ErreurTranscription: Error, Equatable {
 
 /// Toute la vie du processus et des demandes est confinée sur `file`.
 /// Les générations isolent les anciens pipes/processus après un redémarrage.
-public final class Transcripteur {
-    public struct Reponse: Equatable {
+public final class Transcripteur: @unchecked Sendable {
+    public struct Reponse: Equatable, Sendable {
         public let texte: String
         public let secondes: Double
         public let memoireMio: Double?
@@ -19,7 +19,7 @@ public final class Transcripteur {
         let id: String
         let wav: URL
         let debut: TimeInterval
-        let fini: (Result<Reponse, ErreurTranscription>) -> Void
+        let fini: @MainActor @Sendable (Result<Reponse, ErreurTranscription>) -> Void
     }
     private let executable: URL
     private let arguments: [String]
@@ -39,16 +39,18 @@ public final class Transcripteur {
     private var disponible = false
     private var demarrageSecondes: Double?
     private var capture = false
+    private var purge: String?
     private var chauffe: String?
     private var demande: Demande?
     private var envoyee = false
     private var minuteur: DispatchWorkItem?
     private var dernierUsage = ProcessInfo.processInfo.systemUptime
 
+    var identifiantProcessus: Int32? { file.sync { process?.processIdentifier } }
     public var pret: Bool { file.sync { disponible && chauffe == nil } }
-    public var surJournal: ((String) -> Void)?
+    @MainActor public var surJournal: ((String) -> Void)?
     /// `true` = modèle en préparation, `false` = transcription réellement envoyée.
-    public var surPreparation: ((Bool) -> Void)?
+    @MainActor public var surPreparation: ((Bool) -> Void)?
 
     public init(executable: URL, arguments: [String], delai: TimeInterval = 30,
                 delaiPreparation: TimeInterval = 120, inactivite: TimeInterval = 900,
@@ -74,13 +76,18 @@ public final class Transcripteur {
         let p = Process(), input = Pipe(), output = Pipe()
         let g = UUID(); generation = g
         p.executableURL = executable; p.arguments = arguments
-        var env = ProcessInfo.processInfo.environment
+        let autorisees = ["HOME", "TMPDIR", "LANG", "LC_ALL", "CFFIXED_USER_HOME", "HF_HOME", "HF_HUB_CACHE"]
+        var env = ProcessInfo.processInfo.environment.filter { autorisees.contains($0.key) }
+        env["PATH"] = "/usr/bin:/bin:/usr/sbin:/sbin"
+        env["PYTHONNOUSERSITE"] = "1"
+        env["HF_HUB_DISABLE_TELEMETRY"] = "1"
         env["HF_HUB_OFFLINE"] = "1"
+        env["DICTEE_PROTOCOLE"] = "2"
         env["DICTEE_MODEL"] = modele.rawValue
         env["DICTEE_CACHE_MB"] = String(cacheMo)
         p.environment = env
         p.standardInput = input; p.standardOutput = output
-        p.standardError = FileHandle.standardError
+        p.standardError = ProcessInfo.processInfo.environment["DICTEE_JOURNAL"] == "1" ? FileHandle.nullDevice : FileHandle.standardError
         output.fileHandleForReading.readabilityHandler = { [weak self] h in
             let data = h.availableData
             guard !data.isEmpty else { h.readabilityHandler = nil; return }
@@ -148,12 +155,19 @@ public final class Transcripteur {
         }
     }
 
+    /// Ne jamais bloquer AppKit pendant l’arrêt de l’ancien processus.
+    func basculer(_ nouveau: ModeleLocal, enregistrer: @escaping @Sendable () throws -> Void = {}) async throws {
+        try await Task.detached(priority: .userInitiated) { [self] in
+            try changerModele(nouveau, enregistrer: enregistrer)
+        }.value
+    }
+
     public func finCapture() {
         file.async { [self] in capture = false; repos() }
     }
 
     public func transcrire(_ wav: URL,
-                           _ fini: @escaping (Result<Reponse, ErreurTranscription>) -> Void) {
+                           _ fini: @escaping @MainActor @Sendable (Result<Reponse, ErreurTranscription>) -> Void) {
         file.async { [self] in
             guard demande == nil else {
                 DispatchQueue.main.async { fini(.failure(.occupe)) }; return
@@ -205,8 +219,13 @@ public final class Transcripteur {
             echouer(.reponseIllisible); return
         }
         if let fatal = o["fatal"] as? String { echouer(.worker(fatal)); return }
-        if let metrics = o["metrics"], let d = try? JSONSerialization.data(withJSONObject: metrics, options: .sortedKeys),
-           let texte = String(data: d, encoding: .utf8) { journal("moteur métriques : \(texte)") }
+        if let metrics = o["metrics"] as? [String: Any] {
+            let nombres = metrics.compactMapValues { $0 as? NSNumber }
+            if let d = try? JSONSerialization.data(withJSONObject: nombres, options: .sortedKeys),
+               let texte = String(data: d, encoding: .utf8) {
+                journal("moteur \(modele.rawValue) métriques : \(texte)")
+            }
+        }
         if o["ready"] as? Bool == true {
             demarrageSecondes = (o["metrics"] as? [String: Any])?["startup_sec"] as? Double
             disponible = true; minuteur?.cancel(); minuteur = nil
@@ -215,6 +234,12 @@ public final class Transcripteur {
             repos(); return
         }
         guard let id = o["id"] as? String else { echouer(.reponseIllisible); return }
+        if id == purge {
+            purge = nil
+            journal(o["done"] as? String == "purge" && o["error"] == nil
+                ? "cache MLX purgé au repos" : "purge du cache non confirmée")
+            return
+        }
         if id == chauffe {
             if let erreur = o["error"] as? String { echouer(.worker(erreur)); return }
             guard o["done"] as? String == "warmup" else { echouer(.reponseIllisible); return }
@@ -251,7 +276,7 @@ public final class Transcripteur {
     }
 
     private func echouer(_ erreur: ErreurTranscription) {
-        journal("moteur : \(erreur)")
+        journal("Le moteur a signalé une erreur")
         terminerProcessus(force: true)
         conclure(.failure(erreur))
     }
@@ -262,7 +287,9 @@ public final class Transcripteur {
         let g = UUID(); generationRepos = g
         file.asyncAfter(deadline: .now() + purgeApres) { [weak self] in
             guard let self, generationRepos == g, disponible else { return }
-            do { try envoyer(["id": UUID().uuidString, "cmd": "purge"]); journal("cache MLX purgé au repos") }
+            let id = UUID().uuidString
+            purge = id
+            do { try envoyer(["id": id, "cmd": "purge"]) }
             catch { echouer(.workerMort) }
         }
         guard inactivite > 0 else { return } // Toujours prêt
@@ -288,7 +315,7 @@ public final class Transcripteur {
                 if p.isRunning { kill(p.processIdentifier, SIGKILL) }
             }
         }
-        process = nil; disponible = false; chauffe = nil; tampon.removeAll()
+        process = nil; disponible = false; chauffe = nil; purge = nil; tampon.removeAll()
     }
 
     public func arreter() {

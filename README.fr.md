@@ -3,15 +3,24 @@
 *[English version](README.md)*
 
 Dictée vocale globale sur macOS, 100 % locale. Maintiens **⌘ droite**, parle,
-relâche : le texte s'insère là où est ton curseur, dans n'importe quelle
-application.
+relâche. Dictée transcrit localement puis tente le collage dans le champ
+de départ. Si le champ ou le presse-papier a changé, le menu micro propose
+**Copier la dernière dictée** pendant cinq minutes, jusqu’à la prochaine dictée
+réussie ou au changement de mode privé.
 
-Aucun appel réseau pendant la dictée, aucun abonnement. Le modèle est téléchargé une seule fois à l’installation, s’il manque au cache local. La reconnaissance tourne sur le GPU de la
-machine avec `mlx-whisper large-v3-turbo`, en français.
+**Pendant une dictée, une autre touche déclenche immédiatement la transcription.**
+Le raccourci macOS reste actif. Dans les 250 premières millisecondes, il reste
+un raccourci simple. En mode verrouillé, la frappe ne coupe jamais la capture.
+Les touches de modification seules ne produisent pas de frappe ordinaire.
 
 ## Installation
 
-### 1. Créer le certificat de signature (une seule fois)
+Mac Apple Silicon, macOS 14 ou ultérieur, outils Xcode avec Swift 6,
+Python 3.11 et uv. Prévoir de la place pour les poids MLX et un environnement
+Python par version. Seule l’installation peut télécharger les dépendances et
+les modèles manquants. La transcription se déroule hors ligne.
+
+### 1. Créer### 1. Créer le certificat de signature (une seule fois)
 
 Trousseau d'accès → menu **Assistant de certification** → *Créer un
 certificat* :
@@ -46,10 +55,19 @@ build**.
 ./install.sh
 ```
 
-Le script compile l'app, crée le venv Python, installe le vocabulaire et pose
-le LaunchAgent (démarrage automatique à l'ouverture de session).
+Le script prépare une version indépendante dans
+`~/Library/Application Support/Dictee/versions/`. Il vérifie la signature, les
+paquets, les modèles et leur démarrage avant la bascule. Le programme utilisé
+par le LaunchAgent se trouve dans ce dossier de version. Le menu micro affiche
+les droits manquants, même si la dictée n’a pas démarré.
 
-### 3. Accorder les trois autorisations
+En cas d’échec du chargement de l’agent, le script tente de rétablir le
+précédent. Après une mise à jour, `./install.sh --retour` réactive la
+configuration précédente si elle existe encore. Les versions et tentatives
+incomplètes restent sur disque. Conserver au minimum la version active et la
+précédente. Les données et le cache des modèles sont partagés entre versions.
+
+### 3. Accorder### 3. Accorder les trois autorisations
 
 | Autorisation | Pourquoi | Où |
 |---|---|---|
@@ -62,7 +80,7 @@ de dialogue pendant un push-to-talk ferait perdre la phrase.
 
 Tant qu'il en manque une, la pastille reste rouge et l'app attend. **Rien à
 relancer** : elle teste toutes les 2 s et démarre d'elle-même dès que tu
-accordes. Le journal dit laquelle manque.
+accordes. Le menu indique laquelle manque et propose de réessayer.
 
 ## Mémoire et réactivité (0.3)
 
@@ -114,7 +132,7 @@ Place ton curseur dans le champ cible, puis choisis l’enregistrement par sa
 date. Le texte est transcrit puis collé, sans refaire l’enregistrement.
 
 Les WAV restent dans `~/.config/dictee/a-reessayer`, dossier privé (0700,
-fichiers 0600). Ils sont supprimés après réussite. En cas d’échec ou de crash,
+fichiers 0600). Avec un texte exploitable, ils passent dans l’archive de sept jours. En cas d’échec ou de crash,
 ils restent disponibles pendant 24 heures. L’app nettoie les fichiers expirés
 au lancement puis toutes les minutes, sans supprimer un travail en cours.
 Si l’app est arrêtée, le nettoyage reprend à son prochain lancement.
@@ -131,12 +149,15 @@ indique l'état :
 | Bandeau noir, vague de barres qui monte | J'écoute |
 | Bandeau orange, ondulation lente | Je prépare le modèle |
 | Bandeau noir, ondulation lente | Je transcris |
-| Coche verte | Texte inséré |
+| Coche verte | Raccourci de collage envoyé ou comparaison terminée |
 | Pulsation grise | Annulé (appui trop court, ou rien dit) |
 | Bandeau rouge | Erreur — détail dans le journal |
 
-Un appui bref sur ⌘ droite ne déclenche rien, et ⌘ droite + une autre touche
-reste un raccourci normal.
+Le collage exige un champ modifiable reconnu par l’accessibilité macOS.
+Un champ protégé ou non reconnu suspend le collage automatique. Le texte
+collé passe par le presse-papier système et peut rester accessible aux
+gestionnaires de presse-papier. La coche ne confirme pas la réception.
+Le menu micro propose également **Démarrer une dictée** et **Arrêter et transcrire**.
 
 ## Vocabulaire
 
@@ -144,13 +165,12 @@ reste un raccourci normal.
 « netlinking » devient « net linking ».
 
 **Maximum 60 termes et 223 tokens Whisper.** Le worker conserve des termes
-complets dans le budget réel du tokenizer. Il prévient dans le journal si
-le vocabulaire est tronqué. Les modifications sont prises en compte à la
+complets dans le budget réel du tokenizer. Les modifications sont prises en compte à la
 prochaine demande, sans relancer l’app.
 
 ## Historique
 
-Toutes les dictées sont conservées dans `~/.config/dictee/historique.jsonl`
+Par défaut, les transcriptions normales sont conservées sans limite de temps dans `~/.config/dictee/historique.jsonl`
 (une ligne JSON par dictée, ~200 octets). L’audio de chaque dictée réussie est gardé 7 jours dans `~/.config/dictee/audios/`, sous l’identifiant de la dictée, pour le réécouter ou l’envoyer tel quel. Les audios à réessayer sont conservés séparément, au plus 24 heures pendant que l’app fonctionne.
 
 **Trois appuis brefs sur ⌘ droite** ouvrent la fenêtre de consultation.
@@ -172,13 +192,12 @@ La barre au repos **se réveille au survol**. Un clic dessus démarre un
 enregistrement verrouillé : plus besoin de maintenir ⌘ droite. Un second clic,
 ou un appui sur ⌘ droite, arrête et transcrit.
 
-En mode verrouillé, taper au clavier n'annule pas — contrairement au
-push-to-talk, où ⌘ droite + une touche reste un raccourci normal.
+En mode verrouillé, taper au clavier n'annule pas — même après 250 ms.
 
 ## Diagnostic
 
 ```bash
-tail -f ~/Library/Logs/dictee.log     # journal
+tail -f ~/.config/dictee/dictee.log     # journal
 
 swift run Dictee --test-micro          # vumètre + WAV de 3 s
 swift run Dictee --test-clavier        # journalise les appuis sur ⌘ droite
@@ -190,12 +209,50 @@ Chaque module se vérifie seul, sans le reste de l'application.
 
 ## Tests
 
-```bash
-swift test                                                    # tests Swift
-.venv/bin/python -m pytest worker/tests/test_filtres.py -q     # tests rapides
-.venv/bin/python -m pytest worker/tests/test_integration.py \
-  -q -m lent -c worker/pytest.ini                              # intégration avec le modèle local
-```
+Pour le développement, créer si nécessaire un environnement à la racine.
+Ces deux commandes de préparation peuvent télécharger des paquets.
+
+    uv venv --python 3.11
+    uv pip sync --python .venv/bin/python worker/requirements.lock
+
+Ensuite, lancer les suites locales indépendamment de l’installation.
+
+    ./tester.sh rapide
+    ./tester.sh modeles
+
+La suite rapide utilise des données fictives et des processus de test.
+La suite stricte génère son WAV avec la synthèse locale de macOS avant les
+deux suites. Elle échoue explicitement si un des trois modèles est absent.
+Le marqueur pytest lent est exclu par défaut.
+
+## Confidentialité et sauvegarde
+
+- **Session privée** désactive historique, archive, reprise et comparaison pour
+  les nouvelles captures. Un WAV privé transitoire est nécessaire au moteur.
+  Il est supprimé en fin de traitement, au redémarrage après incident ou lors
+  du nettoyage de secours. Les journaux techniques et le presse-papier restent actifs.
+- **Effacer l’historique…** demande confirmation. Les enregistrements en attente
+  de reprise sont séparés. Le champ facultatif `retentionTexteJours` dans
+  `config.json` accepte un entier de 1 à 36 500. Au redémarrage, les dictées
+  plus anciennes et leurs audios sont retirés automatiquement. Un fragment de
+  ligne endommagée peut être isolé pendant 24 h pour la récupération.
+- Les copies audio créées par le partage expirent au bout de dix minutes.
+  L’effacement local ne retire aucune copie déjà transmise à un destinataire.
+- Le journal privé alterne entre deux fichiers de 2 Mio. Le nettoyage des
+  reprises et archives fonctionne aussi dans l’attente des autorisations.
+
+Depuis la racine du projet, sauvegarder au repos vers un fichier neuf.
+Choisir une phrase d’au moins 12 caractères, saisie dans le terminal sans écho.
+Sans cette phrase la récupération est impossible. Garder le fichier sur un
+support privé. Chaque sauvegarde reste indépendante des suppressions ultérieures.
+
+    swift run Dictee --sauvegarder ~/Dictee-sauvegarde.bin
+    swift run Dictee --restaurer ~/Dictee-sauvegarde.bin ~/Dictee-restauree
+
+Le format utilise AES-GCM et PBKDF2-HMAC-SHA256, avec sel aléatoire et
+600 000 itérations. Seuls les textes, réglages et vocabulaire présents sont
+inclus. Vérifier les fichiers restaurés dans le nouveau dossier avant de les
+réintégrer, application arrêtée. Aucune donnée active n’est remplacée par la commande.
 
 ## Checklist de vérification manuelle
 
@@ -209,7 +266,8 @@ le collage dans une vraie application. À dérouler après chaque `./build.sh`.
 - [ ] Dictée nominale de 3 s dans TextEdit → texte inséré
 - [ ] Même chose dans Chrome, Slack et VS Code
 - [ ] ⌘ droite brève → pulsation grise, rien d'inséré
-- [ ] ⌘ droite + C → copie normale, aucune dictée
+- [ ] ⌘ droite + C avant 250 ms → copie normale, aucune dictée
+- [ ] Après plusieurs mots, touche pendant ⌘ droite → une seule transcription. Vérifier la copie manuelle si le raccourci modifie le presse-papier ou la cible
 - [ ] ⌘ **gauche** maintenue → aucune réaction
 - [ ] Silence de 3 s sous ⌘ droite → pulsation grise, aucune demande de
       transcription (le réveil du moteur reste possible)
@@ -266,15 +324,16 @@ l’attente du worker, le nombre de passes et la mémoire active/cache/pic MLX.
 La latence relâchement → collage mesure l’envoi du raccourci, pas la réception
 par l’application cible. Le texte dicté n’est pas recopié dans ces métriques.
 
-```bash
-.venv/bin/python -m pytest worker/tests -q -c worker/pytest.ini
-DICTEE_TEST_MODELE=1 swift test --filter vraiModeleLocal
-```
+Le fichier worker/requirements.lock fixe les versions. Le contrôle de
+worker/paquets-macos-arm64-py311.json compare le contenu installé des
+paquets Python 3.11 arm64 à une référence locale, hors métadonnées, lanceurs
+et fichiers compilés .pyc. Il ne certifie pas l’origine des archives téléchargées.
 
-`worker/requirements.lock` fige toutes les versions Python. `install.sh`
-synchronise aussi les venv existants. Il réutilise le modèle présent dans le
-cache Hugging Face ; il ne télécharge que s’il manque. Pendant l’usage,
-le worker est forcé hors ligne et signale un cache absent/incomplet.
+La première installation enregistre la révision et les SHA-256 des poids
+et fichiers de configuration du cache dans worker/modeles.json de la version.
+Les lancements suivants les vérifient. Une différence à la mise à jour bloque
+la bascule. Cette référence locale suppose le premier cache fiable. La vérification
+des poids peut allonger le démarrage à froid.
 
 ### Choisir et comparer les modèles locaux
 
@@ -301,12 +360,9 @@ Installer les trois modèles, puis démarrer la version mise à jour :
 ./install.sh tous
 ```
 
-Pour télécharger seulement les deux nouveaux modèles dans une installation
-à jour :
-
-```bash
-.venv/bin/python worker/installer_modele.py parakeet cohere
-```
+Pour ajouter seulement les deux nouveaux modèles à une installation existante,
+lancer `./install.sh parakeet cohere`. L’installation met à jour le manifeste
+de la nouvelle version. Un téléchargement manuel dans le cache ne suffit pas.
 
 Les téléchargements sont explicites ; la dictée elle-même reste hors ligne.
 Un modèle absent produit un message indiquant la commande d’installation.
@@ -346,5 +402,5 @@ rouvre les résultats pendant la session. Décoche le mode pour reprendre la
 dictée normale. Le mode est désactivé au lancement de l’application.
 
 Un modèle en erreur n’empêche pas les deux autres de terminer. L’audio est
-supprimé après une comparaison ayant au moins un résultat ; si les trois
-échouent, il reste disponible dans **Réessayer une dictée** pendant 24 heures.
+supprimé seulement si au moins un texte exploitable est obtenu. Si les trois
+modèles renvoient uniquement des réponses vides ou échouent, il reste disponible dans **Réessayer une dictée** pendant 24 heures.

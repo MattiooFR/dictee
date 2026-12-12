@@ -2,19 +2,21 @@ import Foundation
 
 /// Audio en attente ou en échec : privé, conservé au plus 24 heures.
 /// Le fichier est créé avant l'envoi au worker ; il survit donc à un crash.
-public final class AudioEnAttente {
+public final class AudioEnAttente: Sendable {
     private let dossier: URL
     private let retention: TimeInterval
-    private let fm = FileManager.default
+    private var fm: FileManager { .default }
     public init(dossier: URL = FileManager.default.homeDirectoryForCurrentUser
                 .appendingPathComponent(".config/dictee/a-reessayer"), retention: TimeInterval = 86400) {
         self.dossier = dossier.resolvingSymlinksInPath(); self.retention = retention
     }
-    public var fichiers: [URL] {
-        ((try? fm.contentsOfDirectory(at: dossier, includingPropertiesForKeys: [.contentModificationDateKey])) ?? [])
-            .filter { $0.pathExtension == "wav" && UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil }
-            .map { $0.resolvingSymlinksInPath() }
-            .sorted { date($0) > date($1) }
+    public var fichiers: [URL] { (try? liste()) ?? [] }
+    func liste() throws -> [URL] {
+        try Fichiers.lister(dossier).filter {
+            guard $0.pathExtension == "wav", UUID(uuidString: $0.deletingPathExtension().lastPathComponent) != nil else { return false }
+            let info = try $0.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+            return info.isRegularFile == true && info.isSymbolicLink != true
+        }.map { $0.resolvingSymlinksInPath() }.sorted { date($0) > date($1) }
     }
     public func date(_ url: URL) -> Date {
         (try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate) ?? .distantPast
@@ -32,8 +34,6 @@ public final class AudioEnAttente {
         try fm.removeItem(at: url)
     }
     public func nettoyer(maintenant: Date = Date(), sauf active: URL? = nil) throws {
-        for url in fichiers where url.resolvingSymlinksInPath() != active?.resolvingSymlinksInPath() && maintenant.timeIntervalSince(date(url)) >= retention {
-            try supprimer(url)
-        }
+        try Fichiers.nettoyer(liste(), avant: maintenant.addingTimeInterval(-retention), sauf: active)
     }
 }

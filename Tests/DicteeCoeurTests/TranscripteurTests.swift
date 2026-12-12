@@ -92,14 +92,21 @@ func veillePuisReprise() async throws {
     #expect(try await resultat(t).get().texte == "bonjour a.wav")
 }
 
-@Test("le modèle ne se met pas en veille pendant une capture")
-func pasDeVeillePendantCapture() async throws {
+@Test("le modèle ne se met pas en veille pendant une capture", arguments: ["ok", "demarrage_lent"])
+func pasDeVeillePendantCapture(_ mode: String) async throws {
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/faux-worker.py")
     let t = Transcripteur(executable: URL(fileURLWithPath: "/usr/bin/python3"),
-                         arguments: [script.path, "ok"], inactivite: 0.15, purgeApres: 0.05)
+                         arguments: [script.path, mode], inactivite: 0.15, purgeApres: 0.05)
     defer { t.arreter() }
     t.preparer()
-    try await Task.sleep(for: .milliseconds(400))
+    let limite = ContinuousClock.now + .seconds(5)
+    while !t.pret && ContinuousClock.now < limite {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    try #require(t.pret)
+    let identifiant = try #require(t.identifiantProcessus)
+    try await Task.sleep(for: .milliseconds(350))
+    #expect(t.identifiantProcessus == identifiant)
     #expect(t.pret)
     t.finCapture()
     try await Task.sleep(for: .milliseconds(350))
@@ -107,7 +114,7 @@ func pasDeVeillePendantCapture() async throws {
 }
 
 @Test("chaîne Swift → Python → modèle local, purge puis reprise", .enabled(if: ProcessInfo.processInfo.environment["DICTEE_TEST_MODELE"] == "1"))
-func vraiModeleLocal() async throws {
+@MainActor func vraiModeleLocal() async throws {
     let racine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let t = Transcripteur(executable: racine.appendingPathComponent(".venv/bin/python"),
                          arguments: [racine.appendingPathComponent("worker/transcribe.py").path],
@@ -179,4 +186,34 @@ func delaiSelonDuree() throws {
     defer { try? FileManager.default.removeItem(at: url) }
     #expect(AudioWAV.duree(url) == 2)
     #expect(AudioWAV.duree(URL(fileURLWithPath: "/nexiste/pas.wav")) == 0)
+}
+
+@Test("une purge refusée ne produit pas de faux succès")
+@MainActor func purgeRefusee() async throws {
+    let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/faux-worker.py")
+    let t = Transcripteur(executable: URL(fileURLWithPath: "/usr/bin/python3"),
+                         arguments: [script.path, "purge_refusee"], purgeApres: 0.05)
+    defer { t.arreter() }
+    var journal: [String] = []
+    t.surJournal = { journal.append($0) }
+    _ = try await resultat(t).get()
+    let limite = ContinuousClock.now + .seconds(3)
+    while !journal.contains("purge du cache non confirmée") && ContinuousClock.now < limite {
+        try await Task.sleep(for: .milliseconds(10))
+    }
+    #expect(journal.contains("purge du cache non confirmée"))
+    #expect(!journal.contains("cache MLX purgé au repos"))
+}
+
+@Test("le menu reste réactif pendant la fermeture d’un moteur lent")
+@MainActor func basculeAsynchrone() async throws {
+    let t = fauxWorker("fin_lente")
+    defer { t.arreter() }
+    _ = try await resultat(t).get()
+    let debut = ContinuousClock.now
+    let travail = Task { try await t.basculer(.parakeet) }
+    try await Task.sleep(for: .milliseconds(40))
+    #expect(ContinuousClock.now - debut < .milliseconds(500))
+    try await travail.value
+    #expect(t.identifiantProcessus == nil)
 }

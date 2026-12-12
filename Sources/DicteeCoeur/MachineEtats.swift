@@ -1,11 +1,11 @@
 import Foundation
 
-public enum EtatPastille: Equatable {
+public enum EtatPastille: Equatable, Sendable {
     case repos, ecoute, preparation, transcription, succes, annule
     case erreur(String)
 }
 
-public enum Evenement: Equatable {
+public enum Evenement: Equatable, Sendable {
     case appui, gardeEcoulee, relachement, autreTouche, dureeMax
     case clicPastille, tripleAppui, reessayer
     case captureAnalysee(secondesParlees: Double)
@@ -14,7 +14,7 @@ public enum Evenement: Equatable {
     case echec(String)
 }
 
-public enum Action: Equatable {
+public enum Action: Equatable, Sendable {
     case preparerModele
     case demarrerCapture, armerGarde, armerDureeMax, desarmerMinuteries
     case abandonnerCapture, cloturerCapture, envoyerAuWorker
@@ -25,19 +25,28 @@ public enum Action: Equatable {
 
 /// Décide quoi faire, ne fait rien. Aucun accès au clavier, au micro ni à
 /// l'écran : c'est ce qui la rend testable en totalité.
-public struct MachineEtats {
-    public enum Etat: Equatable {
+public struct MachineEtats: Sendable {
+    public enum Etat: Equatable, Sendable {
         case repos, capture(gardeFranchie: Bool), captureVerrouillee, transcription
     }
 
     public private(set) var etat: Etat = .repos
     public static let secondesParoleMinimum: Double = 0.4
 
+    /// Après une interruption, un mot bref mérite aussi le passage au VAD.
+    /// Le silence numérique reste exclu avant toute écriture.
+    private var interrompue = false
+
+    func doitTranscrire(_ secondes: Double) -> Bool {
+        interrompue ? secondes > 0 : secondes >= Self.secondesParoleMinimum
+    }
+
     public init() {}
 
     public mutating func recevoir(_ e: Evenement) -> [Action] {
         switch (etat, e) {
         case (.repos, .appui):
+            interrompue = false
             // La capture démarre avant la garde : attendre ferait perdre le premier mot.
             etat = .capture(gardeFranchie: false)
             return [.demarrerCapture, .armerGarde, .armerDureeMax]
@@ -50,13 +59,17 @@ public struct MachineEtats {
             etat = .repos
             return [.desarmerMinuteries, .abandonnerCapture, .pastille(.annule)]
 
-        case (.capture(gardeFranchie: _), .autreTouche):
+        case (.capture(gardeFranchie: false), .autreTouche):
             // C'était un raccourci ⌘ droite + touche : aucun retour visuel.
             etat = .repos
             return [.desarmerMinuteries, .abandonnerCapture, .pastille(.repos)]
 
-        case (.capture(gardeFranchie: true), .relachement),
+        // Une fois la garde franchie, la phrase appartient à l’utilisateur.
+        // Le raccourci passe aussi à macOS via le tap passif.
+        case (.capture(gardeFranchie: true), .autreTouche),
+             (.capture(gardeFranchie: true), .relachement),
              (.capture(gardeFranchie: _), .dureeMax):
+            interrompue = e == .autreTouche
             etat = .transcription
             // Le rotor est posé AVANT la clôture : celle-ci produit l'événement
             // suivant, dont l'état d'affichage doit pouvoir recouvrir le rotor
@@ -65,6 +78,7 @@ public struct MachineEtats {
 
         // ── mode verrouillé : déclenché au clic, pas de touche à tenir ──
         case (.repos, .clicPastille):
+            interrompue = false
             etat = .captureVerrouillee
             return [.demarrerCapture, .preparerModele, .armerDureeMax, .pastille(.ecoute)]
 
@@ -89,7 +103,7 @@ public struct MachineEtats {
 
         case (.transcription, .captureAnalysee(let sec)):
             // Whisper hallucine sur le silence : ne pas l'appeler est la seule parade.
-            if sec < Self.secondesParoleMinimum { etat = .repos; return [.pastille(.annule)] }
+            if !doitTranscrire(sec) { etat = .repos; return [.pastille(.annule)] }
             return [.envoyerAuWorker]
 
         case (.transcription, .comparaisonTerminee):

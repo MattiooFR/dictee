@@ -15,7 +15,7 @@ def comparer(audio, modele, repetitions=2, timeout=240):
     process = subprocess.run(
         [sys.executable, str(Path(__file__).with_name('transcribe.py'))],
         input=commandes, capture_output=True, text=True, timeout=timeout,
-        env={**os.environ, 'DICTEE_MODEL': modele, 'HF_HUB_OFFLINE': '1'})
+        env={**os.environ, 'DICTEE_PROTOCOLE': '2', 'DICTEE_MODEL': modele, 'HF_HUB_OFFLINE': '1'})
     lignes = [json.loads(l) for l in process.stdout.splitlines() if l.strip()]
     fatal = next((l['fatal'] for l in lignes if 'fatal' in l), None)
     if process.returncode or fatal:

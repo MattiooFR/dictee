@@ -1,10 +1,13 @@
 """Processus contrôlé pour tester le protocole sans GPU."""
 import os
 import json
+import signal
 import sys
 import time
 
 mode = sys.argv[1] if len(sys.argv) > 1 else 'ok'
+if mode == 'fin_lente':
+    signal.signal(signal.SIGTERM, lambda *_: time.sleep(0.65))
 if mode == 'demarrage_lent':
     time.sleep(0.7)
 print(json.dumps({'ready': True}), flush=True)
@@ -15,6 +18,9 @@ for line in sys.stdin:
         q = {'cmd': 'transcribe', 'path': line.strip(), 'id': 'legacy'}
     id_ = q['id']
     if q['cmd'] in ('warmup', 'purge'):
+        if q['cmd'] == 'purge' and mode == 'purge_refusee':
+            print(json.dumps({'id': id_, 'error': 'échec'}), flush=True)
+            continue
         if mode == 'warmup_lent':
             time.sleep(0.6)
         print(json.dumps({'id': id_, 'done': q['cmd']}), flush=True)

@@ -7,6 +7,7 @@ import QuartzCore
 /// fenêtre clé ni activer notre application. C'est ce qui laisse le focus à
 /// l'application où l'utilisateur écrivait, donc ce qui permet au ⌘V du
 /// collage d'atterrir au bon endroit.
+@MainActor
 public final class Pastille {
     public enum Apparence: Equatable {
         case repos, survol, actif
@@ -39,7 +40,7 @@ public final class Pastille {
     }
 
     private let fenetre: NSPanel
-    private let vue: VuePastille
+    let vue: VuePastille
     private var apparenceCourante: Apparence = .repos
     private var etatCourant: EtatPastille = .repos
 
@@ -48,7 +49,7 @@ public final class Pastille {
         set { vue.surClic = newValue }
     }
 
-    public init() {
+    public init(visible: Bool = true) {
         let taille = Apparence.repos.fenetre
         fenetre = NSPanel(contentRect: NSRect(origin: .zero, size: taille),
                           styleMask: [.borderless, .nonactivatingPanel],
@@ -65,7 +66,7 @@ public final class Pastille {
         vue = VuePastille(frame: NSRect(origin: .zero, size: taille))
         fenetre.contentView = vue
         repositionner()
-        fenetre.orderFrontRegardless()
+        if visible { fenetre.orderFrontRegardless() }
 
         vue.surApparence = { [weak self] a in self?.appliquer(a) }
         vue.surEntree = { [weak self] in
@@ -78,7 +79,8 @@ public final class Pastille {
             appliquer(.repos)
             vue.eclaircir(false)
         }
-        vue.afficher(.repos)
+        vue.surRepos = { [weak self] in self?.afficher(.repos) }
+        afficher(.repos)
     }
 
     private var auRepos: Bool { etatCourant == .repos }
@@ -115,11 +117,15 @@ public final class Pastille {
         case .preparation: description = "Préparation du modèle — votre voix est enregistrée"
         case .transcription: description = "Transcription en cours"
         case .ecoute: description = "Enregistrement en cours"
+        case .succes: description = "Traitement terminé"
+        case .annule: description = "Dictée annulée"
         case .erreur(let message): description = message
         default: description = "Dictée — cliquer pour enregistrer"
         }
         vue.toolTip = description
         vue.setAccessibilityLabel(description)
+        vue.setAccessibilityValue(description)
+        NSAccessibility.post(element: vue, notification: .valueChanged)
         vue.afficher(etat, persistant: persistant)
     }
 
@@ -168,6 +174,7 @@ final class VuePastille: NSView {
     private var generation = 0
 
     /// La vue ne connaît pas sa fenêtre : elle demande le redimensionnement.
+    var surRepos: (() -> Void)?
     var surApparence: ((Pastille.Apparence) -> Void)?
     var surEntree: (() -> Void)?
     var surSortie: (() -> Void)?
@@ -175,6 +182,8 @@ final class VuePastille: NSView {
 
     override init(frame: NSRect) {
         super.init(frame: frame)
+        setAccessibilityElement(true)
+        setAccessibilityRole(.button)
         // Ordre imposé par AppKit pour une vue hôte de calque : `layer` d'abord,
         // `wantsLayer` ensuite. L'inverse fait remplacer le calque par le système.
         let racine = CALayer()
@@ -227,6 +236,12 @@ final class VuePastille: NSView {
                                        owner: self, userInfo: nil))
     }
 
+    override func accessibilityPerformPress() -> Bool {
+        guard let surClic else { return false }
+        surClic()
+        return true
+    }
+
     override func mouseEntered(with event: NSEvent) { surEntree?() }
     override func mouseExited(with event: NSEvent) { surSortie?() }
     override func mouseDown(with event: NSEvent) { surClic?() }
@@ -246,7 +261,7 @@ final class VuePastille: NSView {
 
     func versForme(_ a: Pastille.Apparence) {
         CATransaction.begin()
-        CATransaction.setAnimationDuration(0.18)
+        CATransaction.setAnimationDuration(NSWorkspace.shared.accessibilityDisplayShouldReduceMotion ? 0 : 0.18)
         CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
         forme.bounds = CGRect(origin: .zero, size: a.forme)
         forme.cornerRadius = a.rayon
@@ -305,7 +320,7 @@ final class VuePastille: NSView {
             glyphe.contents = VuePastille.symbole("checkmark", taille: 13,
                                                   couleur: .systemGreen)
             glyphe.opacity = 1
-            apres(0.35) { if g == self.generation { self.afficher(.repos) } }
+            apres(0.35) { if g == self.generation { self.surRepos?() } }
 
         case .annule:
             // Referme aussi le bandeau : on peut arriver ici depuis
@@ -315,7 +330,8 @@ final class VuePastille: NSView {
             surApparence?(.repos)
             couleur(NSColor(white: 0.35, alpha: 0.55))
             glyphe.opacity = 0
-            pulser()
+            if !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { pulser() }
+            apres(0.45) { if g == self.generation { self.surRepos?() } }
 
         case .erreur:
             arreterAnimation()
@@ -324,7 +340,7 @@ final class VuePastille: NSView {
             glyphe.contents = VuePastille.symbole("exclamationmark", taille: 13)
             glyphe.opacity = 1
             if persistant { break }   // autorisation manquante : on reste rouge
-            apres(2.5) { if g == self.generation { self.afficher(.repos) } }
+            apres(2.5) { if g == self.generation { self.surRepos?() } }
         }
     }
 
@@ -339,6 +355,12 @@ final class VuePastille: NSView {
     func niveau(_ n: CGFloat) { cible = max(0, min(1, n)) }
 
     private func demarrerAnimation(_ m: ModeAnimation) {
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            arreterAnimation()
+            glyphe.contents = VuePastille.symbole(m == .voix ? "mic.fill" : "hourglass", taille: 13)
+            glyphe.opacity = 1
+            return
+        }
         mode = m
         if m == .attente { cible = 0 }
         montrerBarres(true)
@@ -411,7 +433,7 @@ final class VuePastille: NSView {
         forme.add(a, forKey: "pulsation")
     }
 
-    private func apres(_ delai: TimeInterval, _ bloc: @escaping () -> Void) {
+    private func apres(_ delai: TimeInterval, _ bloc: @escaping @MainActor @Sendable () -> Void) {
         DispatchQueue.main.asyncAfter(deadline: .now() + delai, execute: bloc)
     }
 

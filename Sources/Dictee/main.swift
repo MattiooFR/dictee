@@ -10,12 +10,23 @@ Dictée \(Version.courante) — dictée vocale locale
   Dictee --test-collage TEXTE colle TEXTE après 3 s
   Dictee --test-clavier       journalise les appuis sur ⌘ droite
   Dictee --test-pastille      fait défiler les états de la pastille
+  Dictee --sauvegarder FICHIER crée une sauvegarde chiffrée sans WAV
+  Dictee --restaurer FICHIER DOSSIER restaure dans un nouveau dossier
   Dictee --aide               affiche ce message
 """
 
 switch CommandLine.arguments.dropFirst().first {
 case "--aide", "-h":
     print(aide)
+
+case "--sauvegarder", "--restaurer":
+    do {
+        try Sauvegarde.commande(Array(CommandLine.arguments.dropFirst()))
+        print("Opération terminée.")
+    } catch {
+        print("Échec. Vérifiez la phrase secrète, le fichier et la destination. Utilisez --aide.")
+        exit(1)
+    }
 
 case "--test-micro":
     let micro = Micro()
@@ -25,7 +36,7 @@ case "--test-micro":
         print("\r[" + String(repeating: "█", count: barres)
               + String(repeating: " ", count: 30 - barres)
               + String(format: "] %6.1f dBFS", db), terminator: "")
-        fflush(stdout)
+        fflush(nil)
     }
     print("Enregistrement 3 s — parle maintenant.")
     try micro.demarrer()
@@ -40,8 +51,7 @@ case "--test-collage":
     let texte = CommandLine.arguments.dropFirst(2).first ?? "essai de collage Dictée"
     print("Passe dans l'app cible : collage dans 3 s…")
     Thread.sleep(forTimeInterval: 3)
-    Collage.coller(texte)
-    print("collé.")
+    print(Collage.coller(texte) ? "Raccourci envoyé." : "Collage suspendu.")
 
 case "--test-clavier":
     guard Declencheur.autorisationAccordee() else {
@@ -63,10 +73,12 @@ case "--test-pastille":
     var phase = 0.0
     // .common et non .default : sinon le minuteur se fige pendant les animations.
     let faussesVoix = Timer(timeInterval: 1.0 / 46, repeats: true) { _ in
-        phase += 0.14
-        // parole simulée : alternance de syllabes et de blancs
-        let enveloppe = max(0, sin(phase)) * (0.6 + 0.4 * sin(phase * 3.1))
-        p.niveau(Float(-50 + 45 * enveloppe))
+        MainActor.assumeIsolated {
+            phase += 0.14
+            // Parole simulée avec alternance de syllabes et de blancs
+            let enveloppe = max(0, sin(phase)) * (0.6 + 0.4 * sin(phase * 3.1))
+            p.niveau(Float(-50 + 45 * enveloppe))
+        }
     }
     RunLoop.main.add(faussesVoix, forMode: .common)
 

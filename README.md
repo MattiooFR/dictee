@@ -1,16 +1,14 @@
 # Dictée
 
-Hold **Right ⌘**, speak, release. The text appears at your cursor, in any app.
+Hold **Right ⌘**, speak and release. Pressing another key after the 250 ms
+guard immediately transcribes the speech already captured. Earlier key
+combinations remain ordinary shortcuts. Hands-free mode lets you type while recording.
 
-100% local speech-to-text for macOS, running `mlx-whisper large-v3-turbo` on
-your Mac's GPU. No network calls, no subscription, no audio ever leaves the
-machine.
+Dictée runs locally on Apple Silicon Macs. Whisper and Cohere use French.
+Parakeet detects the language. The installer downloads missing models.
+Transcription runs offline.
 
 *[Version française](README.fr.md)*
-
-> **Currently French-only.** The model is pinned to `language="fr"` for
-> accuracy. Changing it is a one-line edit — see
-> [Using another language](#using-another-language).
 
 ---
 
@@ -20,7 +18,7 @@ machine.
   so there is no shortcut to sacrifice
 - **Click-to-record** — click the edge pill to record hands-free; click again
   or press Right ⌘ to stop
-- **Every dictation is kept** — triple-tap Right ⌘ to open a searchable
+- **History by default** — triple-tap Right ⌘ to open a searchable
   history window
 - **A pill at the right edge** shows what's happening: a wave of bars rides up
   it while you speak
@@ -111,12 +109,11 @@ the state:
 | Wider, lighter bar | Your mouse is hovering it |
 | Dark band, wave of bars riding up | Listening |
 | Dark band, slow ripple | Transcribing |
-| Green checkmark | Text inserted |
+| Green checkmark | Paste shortcut sent or comparison completed |
 | Grey pulse | Cancelled — tap too short, or nothing said |
 | Red band | Error — details in the log |
 
-A quick tap does nothing, and Right ⌘ + any other key stays a normal shortcut:
-the event tap is passive and never swallows your keystrokes.
+The passive event tap preserves macOS shortcuts, including those that end a recording.
 
 **Hands-free**: click the pill to start recording without holding anything.
 Click again, or press Right ⌘, to stop. In this mode typing does not cancel.
@@ -134,7 +131,7 @@ Click again, or press Right ⌘, to stop. In this mode typing does not cancel.
 | ⌫ | Deletes the entry |
 | Esc | Closes the window |
 
-Everything is stored as JSON Lines in `~/.config/dictee/historique.jsonl`
+Normal transcriptions are stored by default as JSON Lines in `~/.config/dictee/historique.jsonl`
 (~200 bytes per dictation). Audio of successful dictations is kept for 7 days in
 `~/.config/dictee/audios/`, named after the dictation, so you can replay it or
 send it as is. Failed/pending WAVs
@@ -153,18 +150,28 @@ and 223 actual Whisper tokens, including the prompt prefix, and logs truncation.
 
 ## Using another language
 
-The model is pinned to French in `worker/transcribe.py`:
+Choose Parakeet for automatic language detection. The Whisper tokenizer and
+decoder and the Cohere language option are in worker/backend.py. These
+French settings are built into each deployed release.
 
-```python
-LANGUE = "fr"
-```
+## Privacy and recovery
 
-Change it to any [Whisper language code](https://github.com/openai/whisper#available-models-and-languages)
-(`"en"`, `"es"`, `"de"`…) and restart. Forcing a language is deliberate:
-auto-detection misfires on short clips and on sentences full of foreign
-technical terms, which is most of what people dictate.
+Automatic paste requires the same editable field and an unchanged clipboard.
+If the target cannot be verified, use **Copier la dernière dictée** in the
+microphone menu within five minutes, before the next successful dictation.
+The operating system still receives shortcuts. Clipboard managers can retain pasted text.
 
-Making this configurable without editing code would be a welcome contribution.
+**Session privée** disables new history, archives, comparison and retries.
+Temporary WAVs are removed after processing or on the next launch after a crash.
+Set retentionTexteJours in config.json to a number of days (1–36500) to expire
+history. By default text is retained indefinitely. Audio exports expire after
+ten minutes. Empty results preserve retry audio until its original expiry.
+
+For encrypted, local backups without audio use the following commands.
+Restoration requires a new directory and the original passphrase.
+
+    swift run Dictee --sauvegarder ~/Dictee.bin
+    swift run Dictee --restaurer ~/Dictee.bin ~/Dictee-restored
 
 ## How it works
 
@@ -199,15 +206,14 @@ Three design decisions worth knowing about:
 
 ## Development
 
-```bash
-swift build
-swift test                                                   # Swift tests
+    uv venv --python 3.11
+    uv pip sync --python .venv/bin/python worker/requirements.lock
+    swift build
+    ./tester.sh rapide
+    ./tester.sh modeles
 
-.venv/bin/python -m pytest worker/tests/test_filtres.py -q    # fast
-.venv/bin/python -m pytest worker/tests/test_audio.py -q      # fast
-.venv/bin/python -m pytest worker/tests/test_integration.py \
-  -q -m lent -c worker/pytest.ini                             # loads the model
-```
+The last command checks the three local models and creates the synthetic
+fixture before running the strict tests. The quick suite needs no weights.
 
 Each system-facing module has a standalone diagnostic subcommand, so you can
 check one piece without the rest of the app:
@@ -227,8 +233,8 @@ are in French.
 ## Known limitations
 
 - Apple Silicon only
-- French by default (one-line change, see above)
-- No settings UI — configuration is two text files
+- French for Whisper and Cohere
+- Advanced settings use a local JSON file
 - Right ⌘ is not remappable without editing `Declencheur.swift`
 
 ## License
@@ -248,11 +254,13 @@ other app has processed it. Dictated text is not written into these metrics.
 
 ```bash
 .venv/bin/python -m pytest worker/tests -q -c worker/pytest.ini
-DICTEE_TEST_MODELE=1 swift test --filter vraiModeleLocal
+./tester.sh modeles
 ```
 
-`worker/requirements.lock` pins the Python environment. The installer syncs
-existing environments and reuses existing model weights.
+`worker/requirements.lock` pins the Python environment. The installer builds a private release under ~/Library/Application Support/Dictee/versions,
+checks installed package content and records locally trusted model hashes.
+It reuses cached weights. Run ./install.sh --retour to switch back to the previous
+LaunchAgent configuration if available. Logs rotate in ~/.config/dictee/dictee.log.
 
 ### Local model selection
 

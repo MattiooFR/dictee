@@ -1,5 +1,6 @@
 import AppKit
 
+@MainActor
 public final class FenetreComparaison {
     private var fenetre: NSWindow?
     private var statut: NSTextField?
@@ -29,10 +30,14 @@ public final class FenetreComparaison {
 
     public func afficher(_ resultats: [ResultatComparaison]) {
         let erreurs = resultats.filter { $0.erreur != nil }.count
-        statut?.stringValue = erreurs == 0 ? "Comparaison terminée — sélectionne un texte pour le copier."
-            : "Comparaison terminée — \(erreurs) modèle(s) en erreur."
+        if !resultats.contains(where: { $0.exploitable }) {
+            statut?.stringValue = "Aucun texte exploitable. Vérifiez les résultats ci-dessous."
+        } else {
+            statut?.stringValue = erreurs == 0 ? "Comparaison terminée — sélectionne un texte pour le copier."
+                : "Comparaison terminée — " + (erreurs == 1 ? "un modèle en erreur." : "\(erreurs) modèles en erreur.")
+        }
         for resultat in resultats {
-            textes[resultat.modele]?.string = resultat.erreur ?? (resultat.texte.isEmpty ? "Aucune parole reconnue." : resultat.texte)
+            textes[resultat.modele]?.string = resultat.erreur ?? (!resultat.exploitable ? "Aucune parole reconnue." : resultat.texte)
             if let r = resultat.reponse {
                 var valeurs = [String(format: "Transcription : %.0f ms", r.secondes * 1000)]
                 if let d = r.demarrageSecondes { valeurs.append(String(format: "Démarrage : %.2f s", d)) }

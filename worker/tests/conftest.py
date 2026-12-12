@@ -8,8 +8,7 @@ FIXTURES = Path(__file__).parent / "fixtures"
 PHRASE = "Bonjour, ceci est un test de transcription en français."
 
 
-@pytest.fixture(scope="session")
-def wav_parole():
+def creer_parole():
     FIXTURES.mkdir(exist_ok=True)
     wav = FIXTURES / "parole.wav"
     if not wav.exists():
@@ -21,6 +20,15 @@ def wav_parole():
         )
         aiff.unlink()
     return wav
+
+
+@pytest.fixture(scope="session")
+def wav_parole():
+    return creer_parole()
+
+
+if __name__ == "__main__":
+    creer_parole()
 
 
 @pytest.fixture(scope="session")

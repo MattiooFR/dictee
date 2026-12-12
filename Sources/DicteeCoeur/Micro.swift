@@ -3,7 +3,9 @@ import AVFoundation
 /// Capture micro. Le moteur est préparé au lancement mais démarré uniquement
 /// pendant une dictée : l'indicateur orange de macOS ne s'allume donc que
 /// quand on parle vraiment.
-public final class Micro {
+// Le moteur et les rappels UI sont pilotés sur le fil principal.
+// Le tampon et les compteurs sont exclusivement accédés via file.
+public final class Micro: @unchecked Sendable {
     private var moteur = AVAudioEngine()
     private let file = DispatchQueue(label: "dictee.micro")
     private var tampon = TamponAudio()
@@ -12,7 +14,7 @@ public final class Micro {
     private var niveauxCanaux: [Float] = []
 
     /// Appelé sur la file principale, ~46 fois par seconde pendant la capture.
-    public var surNiveau: ((Float) -> Void)?
+    @MainActor public var surNiveau: ((Float) -> Void)?
 
     public init() {}
 
@@ -30,13 +32,13 @@ public final class Micro {
     /// exception Objective-C — que Swift ne peut PAS rattraper avec `try`, donc
     /// le process meurt. Accéder à `inputNode` attache le nœud au graphe et
     /// satisfait la précondition.
-    public func preparer() {
+    @MainActor public func preparer() {
         let entree = moteur.inputNode
         guard entree.inputFormat(forBus: 0).sampleRate > 0 else { return }
         moteur.prepare()
     }
 
-    public func demarrer() throws {
+    @MainActor public func demarrer() throws {
         file.sync { _ = tampon.vider(); erreursConversion = 0; niveauxCanaux = [] }
         var entree = moteur.inputNode
         // Un appel peut exposer les capsules brutes du micro à un niveau
@@ -63,7 +65,22 @@ public final class Micro {
         let convertisseur = try Convertisseur(depuis: format)
         conv = convertisseur
         entree.removeTap(onBus: 0)
-        entree.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
+        do {
+            try Self.installerTap(entree, format: format, bloc: traitement(convertisseur))
+            try moteur.start()
+        }
+        catch {
+            entree.removeTap(onBus: 0)
+            conv = nil
+            moteur = AVAudioEngine()
+            throw error
+        }
+        journaliser("micro : \(format.sampleRate) Hz, \(format.channelCount) canaux, traitement vocal : \(entree.isVoiceProcessingEnabled)")
+    }
+
+    /// Le rappel AVFoundation tourne sur la file audio, jamais sur MainActor.
+    private func traitement(_ convertisseur: Convertisseur) -> AVAudioNodeTapBlock {
+        { [weak self] buf, _ in
             guard let self else { return }
             if let canaux = buf.floatChannelData {
                 let niveaux = (0..<Int(buf.format.channelCount)).map {
@@ -83,18 +100,21 @@ public final class Micro {
                 self.file.async { self.erreursConversion += 1 }
             }
         }
-        do { try moteur.start() }
-        catch {
-            entree.removeTap(onBus: 0)
-            conv = nil
-            moteur = AVAudioEngine()
-            throw error
+    }
+
+    static func installerTap(_ entree: AVAudioNode, format: AVAudioFormat,
+                              bloc: @escaping AVAudioNodeTapBlock) throws {
+        #if compiler(>=6.4)
+        if #available(macOS 27, *) {
+            try entree.__installTap(onBus: 0, bufferSize: 1024, format: format, error: (), block: bloc)
+            return
         }
-        journaliser("micro : \(format.sampleRate) Hz, \(format.channelCount) canaux, traitement vocal : \(entree.isVoiceProcessingEnabled)")
+        #endif
+        entree.installTap(onBus: 0, bufferSize: 1024, format: format, block: bloc)
     }
 
     @discardableResult
-    public func arreter() -> [Float] {
+    @MainActor public func arreter() -> [Float] {
         moteur.stop()
         moteur.inputNode.removeTap(onBus: 0)
         // Garder l'unité configurée entre deux appuis. La détruire ici

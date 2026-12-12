@@ -3,6 +3,7 @@ import Foundation
 
 /// Seul endroit qui traduit une `Action` en effet réel.
 /// La machine à états décide, le coordinateur exécute.
+@MainActor
 public final class Coordinateur: NSObject, NSMenuDelegate {
     public static let gardeAppui: TimeInterval = 0.25
     public static let dureeMaximale: TimeInterval = 180
@@ -10,25 +11,31 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
     public static let fenetreTripleAppui: TimeInterval = 0.9
     public static let appuisPourHistorique = 3
 
+    private var destination: Destination?
+    private var aCopier: String?
+    private var expirationCopie: DispatchWorkItem?
+    private var collageDiffere = false
+    private var demarrage: String?
+    private var nouvelleTentative: DispatchWorkItem?
+    private var changement = false
+    private var prive = false
+    private let temporaires: AudioEnAttente
+    private let racine: URL
     private var modeComparaison = false
     private let fenetreComparaison = FenetreComparaison()
     private lazy var comparateur = Comparateur(transcripteur: transcripteur)
     private var machine = MachineEtats()
     private let micro = Micro()
-    private let pastille = Pastille()
+    private let pastille: Pastille
     private let transcripteur: Transcripteur
     private var declencheur: Declencheur?
 
     private var gardeEnCours: DispatchWorkItem?
     private var dureeMaxEnCours: DispatchWorkItem?
     private var wavCourant: URL?
-    private var dernierDelai: Double = 0
     private var configuration: Configuration
-    private let audios = AudioEnAttente()
-    private let archive = ArchiveAudio()
-    /// Identifiant réservé à la dictée qui vient d'être transcrite : son audio
-    /// est déjà rangé sous ce nom, l'entrée d'historique le reprendra au collage.
-    private var idDicteeCourante: String?
+    private let audios: AudioEnAttente
+    private let archive: ArchiveAudio
     private let fileAudio = DispatchQueue(label: "dictee.audio.fichiers", qos: .userInitiated)
     private var barre: NSStatusItem?
     private var nettoyage: Timer?
@@ -38,14 +45,26 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
     private let historique: Historique
     private lazy var fenetreHistorique: FenetreHistorique = {
         let f = FenetreHistorique(historique: historique, archive: archive)
-        f.surRecoller = { texte, app in
-            Reactivation.collerDans(app, texte: texte, surJournal: { journaliser($0) })
+        f.surSuppression = { [weak self] in self?.aCopier = nil }
+        f.surRecoller = { [weak self] texte, app in
+            Reactivation.collerDans(app, texte: texte) { [weak self] ok in
+                if !ok { self?.proposerCopie(texte) }
+            }
         }
         return f
     }()
 
-    public init(racine: URL) {
-        let config = Configuration.charger()
+    public convenience init(racine: URL) {
+        self.init(racine: racine, donnees: Fichiers.racine, afficherPastille: true)
+    }
+
+    init(racine: URL, donnees: URL, afficherPastille: Bool) {
+        audios = AudioEnAttente(dossier: donnees.appendingPathComponent("a-reessayer"))
+        archive = ArchiveAudio(dossier: donnees.appendingPathComponent("audios"))
+        temporaires = AudioEnAttente(dossier: donnees.appendingPathComponent("session"), retention: 900)
+        pastille = Pastille(visible: afficherPastille)
+        self.racine = racine
+        let config = Configuration.charger(donnees.appendingPathComponent("config.json"))
         configuration = config
         transcripteur = Transcripteur(
             executable: racine.appendingPathComponent(".venv/bin/python"),
@@ -53,8 +72,7 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             delai: Coordinateur.delaiWorker,
             inactivite: config.toujoursPret ? 0 : config.inactiviteSecondes,
             purgeApres: config.purgeSecondes, cacheMo: config.cacheMo, modele: config.modele)
-        historique = Historique(fichier: FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".config/dictee/historique.jsonl"))
+        historique = Historique(fichier: donnees.appendingPathComponent("historique.jsonl"))
         super.init()
     }
 
@@ -62,6 +80,23 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
     /// et l'app démarre d'elle-même dès que l'utilisateur accorde. Sortir
     /// mettrait le LaunchAgent en boucle de relance.
     public func demarrer() {
+        guard barre == nil else { return }
+        installerMenu()
+        historique.surJournal = { journaliser($0) }
+        do {
+            try Fichiers.dossier(Fichiers.racine)
+            for nom in ["config.json", "vocabulaire.txt", "historique.jsonl"] {
+                let fichier = Fichiers.racine.appendingPathComponent(nom)
+                if FileManager.default.fileExists(atPath: fichier.path) { try Fichiers.proteger(fichier) }
+            }
+        } catch { journaliser("Protection des données locales incomplète") }
+        fileAudio.async { [temporaires] in
+            try? temporaires.nettoyer(maintenant: .distantFuture)
+        }
+        nettoyerAudio()
+        nettoyage = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.nettoyerAudio() }
+        }
         attendreLesAutorisations()
     }
 
@@ -76,10 +111,18 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         return nil
     }
 
-    private func attendreLesAutorisations() {
+    @objc private func attendreLesAutorisations() {
+        nouvelleTentative?.cancel()
+        guard declencheur == nil else { return }
         guard let quoi = autorisationManquante() else {
-            do { try demarrerVraiment() }
-            catch { journaliser("démarrage impossible : \(error)") }
+            if !FileManager.default.isExecutableFile(atPath: racine.appendingPathComponent(".venv/bin/python").path) {
+                demarrage = "Python introuvable · vérifiez l’installation"
+            } else {
+                do { try demarrerVraiment(); demarrage = nil }
+                catch is ErreurDeclencheur { demarrage = "Écoute clavier indisponible · vérifiez les autorisations" }
+                catch { demarrage = "Démarrage impossible · vérifiez l’installation" }
+            }
+            if let demarrage { pastille.afficher(.erreur(demarrage), persistant: true) }
             return
         }
 
@@ -92,8 +135,9 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             journaliser("   Réglages → Confidentialité et sécurité → ajouter Dictee.app")
             journaliser("   j'attends ; la dictée démarrera toute seule dès que ce sera accordé")
         }
+        demarrage = "Réglages → Confidentialité et sécurité → " + quoi
         pastille.afficher(.erreur(quoi), persistant: true)
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+        nouvelleTentative = planifier(2) { [weak self] in
             self?.attendreLesAutorisations()
         }
     }
@@ -108,45 +152,30 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             pastille.afficher(preparation ? .preparation : .transcription)
         }
         if configuration.toujoursPret { try transcripteur.demarrer() }
-        installerMenu()
-        nettoyerAudio()
-        nettoyage = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            self?.nettoyerAudio()
-        }
 
-        let d = Declencheur { [weak self] signal in
+        let d = Declencheur { [weak self] signal, instant in
             guard let self else { return }
-            switch signal {
-            case .appui:
-                instantAppui = Date()
-                appliquer(machine.recevoir(.appui))
-            case .relachement:
-                let bref = instantAppui.map {
-                    Date().timeIntervalSince($0) < Coordinateur.gardeAppui
-                } ?? false
-                instantAppui = nil
-                appliquer(machine.recevoir(.relachement))
-                if bref { compterAppuiBref() }
-            case .autreTouche:
-                if case .capture = machine.etat { journaliser("capture annulée : autre touche pendant ⌘ droite") }
-                appliquer(machine.recevoir(.autreTouche))
+            guard !changement else { return }
+            // Un démarrage audio lent peut retarder le minuteur. L’horodatage
+            // physique évite de jeter une phrase si la frappe est déjà en file.
+            if machine.etat == .capture(gardeFranchie: false), gestes.gardeFranchie(a: instant) {
+                appliquer(machine.recevoir(.gardeEcoulee))
             }
+            let ouvrir = gestes.recevoir(signal, repos: machine.etat == .repos, maintenant: instant)
+            switch signal {
+            case .appui: appliquer(machine.recevoir(.appui))
+            case .relachement: appliquer(machine.recevoir(.relachement))
+            case .autreTouche: appliquer(machine.recevoir(.autreTouche))
+            }
+            if ouvrir { injecter(.tripleAppui) }
         }
         try d.demarrer()
         declencheur = d
 
         pastille.surClic = { [weak self] in
             guard let self else { return }
-            appliquer(machine.recevoir(.clicPastille))
+            basculerCapture()
         }
-        historique.surJournal = { journaliser($0) }
-        DispatchQueue.global(qos: .utility).async { [historique] in
-            historique.charger()
-            DispatchQueue.main.async {
-                journaliser("historique : \(historique.entrees.count) dictée(s) chargée(s)")
-            }
-        }
-
         journaliser("Dictée \(Version.courante) — maintiens ⌘ droite pour dicter")
     }
 
@@ -156,26 +185,7 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
 
     // ── comptage des appuis brefs ─────────────────────────────────────────
 
-    private var instantAppui: Date?
-    private var appuisBrefs = 0
-    private var fenetreTriple: DispatchWorkItem?
-
-    /// Un appui bref est un relâchement avant la garde. Le comptage vit ici et
-    /// pas dans la machine à états : c'est du temps, et la machine doit rester
-    /// pure pour rester testable.
-    private func compterAppuiBref() {
-        appuisBrefs += 1
-        fenetreTriple?.cancel()
-        if appuisBrefs >= Coordinateur.appuisPourHistorique {
-            appuisBrefs = 0
-            injecter(.tripleAppui)
-            return
-        }
-        let t = DispatchWorkItem { [weak self] in self?.appuisBrefs = 0 }
-        fenetreTriple = t
-        DispatchQueue.main.asyncAfter(deadline: .now() + Coordinateur.fenetreTripleAppui,
-                                      execute: t)
-    }
+    private var gestes = GestesCommande()
 
     /// Réinjecte un événement produit par une action, **après** la fin du lot
     /// en cours. Le faire en direct traiterait le nouvel état au milieu du
@@ -194,8 +204,14 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             if !modeComparaison { transcripteur.preparer() }
 
         case .demarrerCapture:
+            collageDiffere = false
+            destination = nil
             pastille.repositionner()
-            do { try micro.demarrer(); journaliser("capture micro démarrée") }
+            do {
+                try micro.demarrer()
+                if !modeComparaison { destination = .actuelle() }
+                journaliser("capture micro démarrée")
+            }
             catch {
                 journaliser("micro indisponible : \(error)")
                 injecter(.echec("micro indisponible"))
@@ -219,6 +235,7 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             dureeMaxEnCours?.cancel(); dureeMaxEnCours = nil
 
         case .abandonnerCapture:
+            destination = nil
             let abandonnes = micro.arreter()
             journaliser("capture abandonnée : \(abandonnes.count) échantillons")
             transcripteur.finCapture()
@@ -226,7 +243,8 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         case .cloturerCapture:
             relachementDepuis = ProcessInfo.processInfo.systemUptime
             let echantillons = micro.arreter()
-            let audios = self.audios
+            let audios = prive ? temporaires : self.audios
+            let capture = machine
             // Analyse et sérialisation hors de la file UI. La machine reste en
             // transcription et refuse une seconde capture pendant cette étape.
             fileAudio.async { [weak self] in
@@ -236,7 +254,7 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
                 journaliser(String(format: "capture terminée : %d échantillons, %.3f s, pic %.1f dBFS, %.3f s au-dessus du seuil",
                                    echantillons.count, Double(echantillons.count) / 16000, db, parlees))
                 do {
-                    let wav = parlees >= MachineEtats.secondesParoleMinimum
+                    let wav = capture.doitTranscrire(parlees)
                         ? try audios.ajouter(echantillons) : nil
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
@@ -264,20 +282,16 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
                 wavCourant = nil
                 switch resultat {
                 case .success(let r):
-                    let id = Historique.nouvelIdentifiant()
-                    do { try archive.ranger(wav, id: id); idDicteeCourante = id }
-                    catch {
-                        journaliser("archivage audio impossible : \(error)")
-                        do { try audios.supprimer(wav) }
-                        catch { journaliser("nettoyage audio impossible : \(error)") }
+                    let texte = r.texte.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !texte.isEmpty else {
+                        conserverOuEffacer(wav, motif: "Aucun texte reconnu")
+                        return
                     }
-                    dernierDelai = r.secondes
-                    journaliser("transcription terminée : \(r.secondes) s, \(r.texte.count) caractères")
-                    appliquer(machine.recevoir(.texteRecu(r.texte)))
+                    if prive { effacerTemporaire(wav) }
+                    else { enregistrer(texte, secondes: r.secondes, audio: wav) }
+                    appliquer(machine.recevoir(.texteRecu(texte)))
                 case .failure(let e):
-                    journaliser("⚠️ \(e)")
-                    journaliser("audio conservé 24 h ; menu Dictée → Réessayer")
-                    appliquer(machine.recevoir(.echec(message(e) + " — menu Dictée pour réessayer")))
+                    conserverOuEffacer(wav, motif: message(e))
                 }
             }
             transcripteur.finCapture()
@@ -286,22 +300,97 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             fenetreHistorique.ouvrir()
 
         case .coller(let texte):
-            Collage.coller(texte)
-            if let debut = relachementDepuis {
-                journaliser(String(format: "latence relâchement → collage envoyé : %.3f s",
-                                   ProcessInfo.processInfo.systemUptime - debut))
-            }
+            if Collage.coller(texte, dans: destination) {
+                aCopier = nil
+                if let debut = relachementDepuis {
+                    journaliser(String(format: "latence relâchement → collage envoyé : %.3f s",
+                                       ProcessInfo.processInfo.systemUptime - debut))
+                }
+            } else { proposerCopie(texte) }
+            destination = nil
             relachementDepuis = nil
-            // Perdre l'archive ne doit jamais faire perdre le texte : on colle
-            // d'abord, on archive ensuite, et un échec d'écriture ne fait que
-            // partir au journal.
-            let id = idDicteeCourante ?? Historique.nouvelIdentifiant()
-            idDicteeCourante = nil
-            do { try historique.ajouter(texte: texte, secondes: dernierDelai, id: id) }
-            catch { journaliser("historique non écrit : \(error)") }
 
         case .pastille(let etat):
+            if etat == .succes && collageDiffere { return }
             pastille.afficher(etat)
+        }
+    }
+
+    private func enregistrer(_ texte: String, secondes: Double, audio: URL) {
+        fileAudio.async { [historique, archive, weak self] in
+            do {
+                try historique.enregistrer(texte, secondes: secondes, audio: audio, archive: archive)
+                DispatchQueue.main.async { self?.fenetreHistorique.rafraichir() }
+            } catch {
+                journaliser("Historique incomplet. Vérifiez la file de reprise.")
+                DispatchQueue.main.async {
+                    self?.pastille.afficher(.erreur("Historique incomplet · vérifiez la file de reprise"))
+                }
+            }
+        }
+    }
+
+    private func conserverOuEffacer(_ wav: URL, motif: String) {
+        if prive { effacerTemporaire(wav) }
+        journaliser(prive ? "Transcription privée sans résultat" : "Transcription sans résultat · audio à réessayer")
+        destination = nil
+        relachementDepuis = nil
+        let suite = prive ? " · session privée" : " · menu micro pour réessayer"
+        appliquer(machine.recevoir(.echec(motif + suite)))
+    }
+
+    private func effacerTemporaire(_ wav: URL) {
+        do { try temporaires.supprimer(wav) }
+        catch { journaliser("Suppression du WAV temporaire à reprendre") }
+    }
+
+    private func proposerCopie(_ texte: String) {
+        collageDiffere = true
+        aCopier = texte
+        expirationCopie?.cancel()
+        expirationCopie = planifier(300) { [weak self] in self?.aCopier = nil }
+        pastille.afficher(.erreur("Collage suspendu · menu micro → Copier la dernière dictée"))
+    }
+
+    @objc private func copierDerniere() {
+        guard let aCopier else { return }
+        NSPasteboard.general.clearContents()
+        if NSPasteboard.general.setString(aCopier, forType: .string) {
+            self.aCopier = nil
+            pastille.afficher(.succes)
+        }
+    }
+
+    @objc private func basculerCapture() {
+        guard !changement, declencheur != nil else { return }
+        appliquer(machine.recevoir(.clicPastille))
+    }
+
+    @objc private func sessionPrivee() {
+        guard machine.etat == .repos else { return }
+        prive.toggle()
+        aCopier = nil
+        if prive {
+            modeComparaison = false
+            fenetreHistorique.fermer()
+        }
+    }
+
+    @objc private func effacerHistorique() {
+        guard machine.etat == .repos else { return }
+        let alerte = NSAlert()
+        alerte.messageText = "Effacer toutes les dictées de l’historique et leurs audios ?"
+        alerte.informativeText = "Les enregistrements à réessayer restent disponibles. Cette action est irréversible."
+        alerte.addButton(withTitle: "Annuler")
+        alerte.addButton(withTitle: "Effacer")
+        guard alerte.runModal() == .alertSecondButtonReturn, machine.etat == .repos else { return }
+        aCopier = nil
+        fenetreHistorique.fermer()
+        fileAudio.async { [historique, archive, weak self] in
+            do { try historique.nettoyer(archive: archive, tout: true) }
+            catch {
+                DispatchQueue.main.async { self?.pastille.afficher(.erreur("Effacement incomplet · réessayez")) }
+            }
         }
     }
 
@@ -319,6 +408,19 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             let item = NSMenuItem(title: titre, action: action, keyEquivalent: "")
             item.target = self; menu.addItem(item); return item
         }
+        if let demarrage {
+            ajouter(demarrage).isEnabled = false
+            ajouter("Réessayer le démarrage", #selector(attendreLesAutorisations))
+            menu.addItem(.separator())
+        }
+        if aCopier != nil { ajouter("Copier la dernière dictée (5 min)", #selector(copierDerniere)) }
+        let verrou = machine.etat == .captureVerrouillee
+        ajouter(verrou ? "Arrêter et transcrire" : "Démarrer une dictée", #selector(basculerCapture))
+            .isEnabled = declencheur != nil && !changement && (verrou || machine.etat == .repos)
+        let session = ajouter("Session privée · sans historique ni reprise", #selector(sessionPrivee))
+        session.state = prive ? .on : .off
+        session.isEnabled = machine.etat == .repos && !changement
+        if changement { ajouter("Changement de modèle en cours…").isEnabled = false; return }
         let statut = machine.etat == .transcription ? "Transcription en cours"
             : (transcripteur.pret ? "Modèle prêt" : "Modèle en veille ou en préparation")
         ajouter(statut).isEnabled = false
@@ -339,9 +441,10 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         let comparaison = ajouter("Mode comparaison (3 modèles)", #selector(changerComparaison))
         comparaison.state = modeComparaison ? .on : .off
-        comparaison.isEnabled = machine.etat == .repos
+        comparaison.isEnabled = machine.etat == .repos && !prive
         if modeComparaison {
-            ajouter("Dicte une fois pour comparer les trois textes").isEnabled = false
+            ajouter("Comparaison sans collage automatique").isEnabled = false
+            ajouter("Revenir à la dictée", #selector(changerComparaison)).isEnabled = machine.etat == .repos
         }
         let derniers = ajouter("Voir la dernière comparaison", #selector(ouvrirComparaison))
         derniers.isEnabled = fenetreComparaison.disponible
@@ -352,9 +455,10 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         ajouter("Mode équilibré : veille après \(Int(configuration.inactiviteSecondes / 60)) min").isEnabled = false
         menu.addItem(.separator())
         let fichiers = audios.fichiers
-        let titre = fichiers.isEmpty ? "Aucune dictée à réessayer" : "Réessayer une dictée (\(fichiers.count))"
+        let action = modeComparaison ? "Réessayer en comparaison, sans collage" : "Réessayer une dictée"
+        let titre = fichiers.isEmpty ? "Aucune dictée à réessayer" : "\(action) (\(fichiers.count))"
         let parent = ajouter(titre)
-        parent.isEnabled = !fichiers.isEmpty && machine.etat == .repos
+        parent.isEnabled = !prive && !fichiers.isEmpty && machine.etat == .repos
         if !fichiers.isEmpty {
             let sousMenu = NSMenu(); sousMenu.autoenablesItems = false
             for wav in fichiers {
@@ -369,12 +473,14 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         ajouter("Les audios en échec expirent après 24 h").isEnabled = false
         ajouter("Les audios de l’historique sont gardés 7 jours").isEnabled = false
         ajouter("Ouvrir l’historique", #selector(ouvrirHistoriqueMenu))
+        ajouter("Effacer l’historique…", #selector(effacerHistorique)).isEnabled = machine.etat == .repos
         ajouter("Ouvrir le vocabulaire", #selector(ouvrirVocabulaire))
         ajouter("Ouvrir les réglages avancés", #selector(ouvrirConfiguration))
     }
 
     @objc private func changerComparaison() {
         guard machine.etat == .repos else { return }
+        guard !prive else { return }
         modeComparaison.toggle()
         journaliser("mode comparaison : \(modeComparaison ? "activé" : "désactivé")")
     }
@@ -390,7 +496,7 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             wavCourant = nil
             relachementDepuis = nil
             fenetreComparaison.afficher(resultats)
-            if resultats.contains(where: { $0.reponse != nil }) {
+            if resultats.contains(where: { $0.exploitable }) {
                 do { try audios.supprimer(wav) }
                 catch { journaliser("nettoyage audio impossible : \(error)") }
                 appliquer(machine.recevoir(.comparaisonTerminee))
@@ -404,12 +510,16 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         guard machine.etat == .repos, let valeur = item.representedObject as? String,
               let modele = ModeleLocal(rawValue: valeur), modele != configuration.modele else { return }
         var config = configuration; config.modele = modele
-        do {
-            try transcripteur.changerModele(modele) { try config.enregistrer() }
-            configuration = config
-        } catch {
-            journaliser("changement de modèle impossible : \(error)")
-            pastille.afficher(.erreur("changement de modèle impossible"))
+        changement = true
+        let choix = config
+        Task {
+            defer { changement = false }
+            do {
+                try await transcripteur.basculer(modele) { try choix.enregistrer() }
+                configuration = choix
+            } catch {
+                pastille.afficher(.erreur("Changement de modèle impossible"))
+            }
         }
     }
 
@@ -426,6 +536,9 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
     @objc private func reessayerAudio(_ item: NSMenuItem) {
         guard machine.etat == .repos, let wav = item.representedObject as? URL,
               FileManager.default.fileExists(atPath: wav.path) else { return }
+        guard !prive, !changement else { return }
+        destination = modeComparaison ? nil : .actuelle()
+        collageDiffere = false
         wavCourant = wav
         relachementDepuis = ProcessInfo.processInfo.systemUptime
         appliquer(machine.recevoir(.reessayer))
@@ -443,10 +556,18 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         NSWorkspace.shared.open(Configuration.chemin)
     }
     private func nettoyerAudio() {
-        do { try audios.nettoyer(sauf: wavCourant) }
-        catch { journaliser("expiration audio impossible : \(error)") }
-        do { try archive.nettoyer() }
-        catch { journaliser("expiration archive audio impossible : \(error)") }
+        let actif = wavCourant
+        let limite = configuration.retentionTexteJours.map { Date().addingTimeInterval(-86400 * Double($0)) }
+        fileAudio.async { [audios, archive, historique, temporaires] in
+            do { try audios.nettoyer(sauf: actif) }
+            catch { journaliser("Expiration des reprises incomplète") }
+            do { try temporaires.nettoyer(sauf: actif) }
+            catch { journaliser("Nettoyage de session incomplet") }
+            do { try archive.nettoyer() }
+            catch { journaliser("Expiration des archives incomplète") }
+            do { try historique.nettoyer(archive: archive, avant: limite) }
+            catch { journaliser("Entretien de l’historique incomplet") }
+        }
     }
 
     private func planifier(_ delai: TimeInterval, _ bloc: @escaping () -> Void) -> DispatchWorkItem {
@@ -464,11 +585,4 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         case .worker(let m):    return m
         }
     }
-}
-
-func journaliser(_ message: String) {
-    let h = DateFormatter()
-    h.dateFormat = "HH:mm:ss"
-    print("\(h.string(from: Date())) \(message)")
-    fflush(stdout)
 }

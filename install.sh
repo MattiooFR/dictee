@@ -1,62 +1,40 @@
 #!/bin/bash
-# Installe Dictée : venv, vocabulaire, LaunchAgent, premier lancement.
+# Chaque version possède son binaire signé, ses scripts et son Python.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")"
-RACINE="$PWD"
-ETIQUETTE="com.dugmedia.dictee"
-PLIST="$HOME/Library/LaunchAgents/$ETIQUETTE.plist"
-CONFIG="$HOME/.config/dictee"
 
-./build.sh
-
-if [ ! -x .venv/bin/python ]; then
-  echo "→ création du venv"
-  uv venv --python 3.11
+if [[ "${1:-}" == "--retour" ]]; then
+  exec /usr/bin/python3 worker/deploiement.py --retour
 fi
-# Vérifie aussi les dépendances lors d'une mise à jour d'un venv existant.
-uv pip sync --python .venv/bin/python worker/requirements.lock
-.venv/bin/python worker/installer_modele.py "$@"
 
-mkdir -p "$CONFIG"
+CONFIG="$HOME/.config/dictee"
+VERSIONS="$HOME/Library/Application Support/Dictee/versions"
+mkdir -p "$CONFIG" "$VERSIONS"
+chmod 700 "$CONFIG" "$VERSIONS"
+RACINE="$(mktemp -d "$VERSIONS/version.XXXXXXXX")"
+echo "Préparation dans $RACINE"
+./build.sh "$RACINE/Dictee.app"
+codesign --verify --strict "$RACINE/Dictee.app"
+"$RACINE/Dictee.app/Contents/MacOS/Dictee" --aide >/dev/null
+
+mkdir "$RACINE/worker"
+cp worker/*.py worker/requirements.lock worker/paquets-macos-arm64-py311.json "$RACINE/worker/"
+uv venv --python 3.11 "$RACINE/.venv"
+PYTHON="$RACINE/.venv/bin/python"
+uv pip sync --python "$PYTHON" "$RACINE/worker/requirements.lock"
+"$PYTHON" "$RACINE/worker/integrite.py"
+"$PYTHON" "$RACINE/worker/installer_modele.py" "$@"
 if [ ! -f "$CONFIG/vocabulaire.txt" ]; then
   cp worker/vocabulaire-defaut.txt "$CONFIG/vocabulaire.txt"
-  echo "→ vocabulaire installé dans $CONFIG/vocabulaire.txt"
 fi
-
-mkdir -p "$HOME/Library/LaunchAgents"
-cat > "$PLIST" <<PLISTFIN
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
-  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>$ETIQUETTE</string>
-  <key>ProgramArguments</key>
-  <array><string>$RACINE/Dictee.app/Contents/MacOS/Dictee</string></array>
-  <key>EnvironmentVariables</key>
-  <dict><key>DICTEE_ROOT</key><string>$RACINE</string></dict>
-  <key>RunAtLoad</key><true/>
-  <key>KeepAlive</key><true/>
-  <key>StandardOutPath</key><string>$HOME/Library/Logs/dictee.log</string>
-  <key>StandardErrorPath</key><string>$HOME/Library/Logs/dictee.log</string>
-</dict>
-</plist>
-PLISTFIN
-
-launchctl bootout "gui/$UID/$ETIQUETTE" 2>/dev/null || true
-launchctl bootstrap "gui/$UID" "$PLIST"
+chmod 600 "$CONFIG/vocabulaire.txt"
+"$PYTHON" "$RACINE/worker/deploiement.py"
 
 cat <<'FIN'
-
-✓ installé.
-
-Trois autorisations à accorder, dans cet ordre :
-  1. Micro           — demandé au démarrage
-  2. Surveillance des entrées — Réglages → Confidentialité et sécurité
-  3. Accessibilité   — Réglages → Confidentialité et sécurité
-
-Ajouter Dictee.app dans les listes 2 et 3, puis relancer :
-  launchctl kickstart -k gui/$UID/com.dugmedia.dictee
-
-Journal : tail -f ~/Library/Logs/dictee.log
+Dictée est installée. Dans Réglages → Confidentialité et sécurité, autorise
+le micro, la surveillance des entrées et l’accessibilité pour la nouvelle app.
+Le menu micro indique les droits manquants et la vérification reprend automatiquement.
+Journal local dans ~/.config/dictee/dictee.log
+Retour à la version précédente avec ./install.sh --retour
 FIN

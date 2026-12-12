@@ -1,0 +1,72 @@
+import json
+from pathlib import Path
+import plistlib
+import subprocess
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from deploiement import activer, plist
+from filtres import nettoyer_segments
+from integrite import manifeste, verifier_modele
+
+
+@pytest.mark.parametrize("phrase", ["À bientôt !", "Abonnez-vous", "Merci d'avoir regardé."])
+def test_vraie_formule_et_silence(phrase):
+    vocal = dict(text=phrase, avg_logprob=-0.3, no_speech_prob=0.01)
+    assert nettoyer_segments([vocal]) == phrase
+    assert nettoyer_segments([{**vocal, 'no_speech_prob': 0.8}]) == ''
+    assert nettoyer_segments([{**vocal, 'avg_logprob': -1.2}]) == ''
+
+
+def test_reference_legitime():
+    texte = "Il faut consulter amara.org demain."
+    assert nettoyer_segments([dict(text=texte), dict(text='À bientôt !')]) == texte + ' À bientôt !'
+
+
+def test_verrou_modele(tmp_path):
+    ref = tmp_path / 'v1'
+    ref.mkdir()
+    poids = ref / 'weights.safetensors'
+    poids.write_bytes(b'contenu')
+    verrou = tmp_path / 'modeles.json'
+    verrou.write_text(json.dumps({'whisper': manifeste('whisper', ref)}))
+    verifier_modele('whisper', ref, verrou)
+    poids.write_bytes(b'')
+    with pytest.raises(ValueError):
+        verifier_modele('whisper', ref, verrou)
+    poids.write_bytes(b'contenu')
+    ref.rename(tmp_path / 'v2')
+    with pytest.raises(ValueError):
+        verifier_modele('whisper', tmp_path / 'v2', verrou)
+
+
+@pytest.mark.parametrize('echec', ['plutil', 'bootout', 'bootstrap', None])
+def test_mise_a_jour_reversible(tmp_path, echec):
+    ancien = plist(tmp_path / 'avant')
+    nouveau = tmp_path / 'Dictée & <tests>'
+    fichier = tmp_path / 'agent.plist'
+    fichier.write_bytes(ancien)
+    actif = ancien
+    fichier.with_suffix('.precedent').write_bytes(b'ancienne version')
+    def executer(args, **kwargs):
+        nonlocal actif
+        cmd = args[1] if args[0] == 'launchctl' else args[0]
+        if cmd == 'print':
+            return subprocess.CompletedProcess(args, int(actif is None))
+        if cmd == echec and (cmd == 'plutil' or fichier.read_bytes() != ancien):
+            raise subprocess.CalledProcessError(1, args)
+        if cmd == 'bootout':
+            actif = None
+        if cmd == 'bootstrap':
+            actif = fichier.read_bytes()
+    if echec:
+        with pytest.raises(subprocess.CalledProcessError):
+            activer(fichier, plist(nouveau), executer)
+        assert actif == fichier.read_bytes() == ancien
+        assert fichier.with_suffix('.precedent').read_bytes() == b'ancienne version'
+    else:
+        activer(fichier, plist(nouveau), executer)
+        assert plistlib.loads(actif)['EnvironmentVariables']['DICTEE_ROOT'] == str(nouveau)
+        assert fichier.with_suffix('.precedent').read_bytes() == ancien

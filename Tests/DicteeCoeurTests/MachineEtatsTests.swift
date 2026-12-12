@@ -29,9 +29,9 @@ func dicteeNominale() {
     #expect(m.etat == .transcription)
 }
 
-@Test("un raccourci ⌘ droite + touche annule sans aucun retour visuel")
+@Test("un raccourci avant la garde annule sans aucun retour visuel")
 func raccourciAnnule() {
-    var m = MachineEtats(); _ = m.recevoir(.appui); _ = m.recevoir(.gardeEcoulee)
+    var m = MachineEtats(); _ = m.recevoir(.appui)
     #expect(m.recevoir(.autreTouche) == [.desarmerMinuteries, .abandonnerCapture, .pastille(.repos)])
     #expect(m.etat == .repos)
 }
@@ -186,4 +186,35 @@ func echecMicroRendLaMain() {
     #expect(m.etat == .repos)
     #expect(actions.contains(.abandonnerCapture))
     #expect(actions.contains(.desarmerMinuteries))
+}
+
+@Test("une touche pendant la dictée lance immédiatement une seule transcription")
+func interruptionConserveLaPhrase() {
+    var m = MachineEtats()
+    _ = m.recevoir(.appui)
+    _ = m.recevoir(.gardeEcoulee)
+    #expect(m.recevoir(.autreTouche) == [.desarmerMinuteries, .pastille(.transcription), .cloturerCapture])
+    #expect(m.recevoir(.autreTouche).isEmpty)
+    #expect(m.recevoir(.relachement).isEmpty)
+    #expect(m.recevoir(.dureeMax).isEmpty)
+    #expect(m.recevoir(.captureAnalysee(secondesParlees: 2)) == [.envoyerAuWorker])
+    #expect(m.recevoir(.texteRecu("Phrase")) == [.coller("Phrase"), .pastille(.succes)])
+    #expect(m.recevoir(.relachement).isEmpty)
+    #expect(m.etat == .repos)
+}
+
+@Test("une interruption garde aussi le dernier mot bref, sans envoyer le silence")
+func motInterrompu() {
+    for duree in [0.0, 0.2, 0.4] {
+        var m = MachineEtats()
+        _ = m.recevoir(.appui)
+        _ = m.recevoir(.gardeEcoulee)
+        _ = m.recevoir(.autreTouche)
+        #expect(m.doitTranscrire(duree) == (duree > 0))
+        let actions = m.recevoir(.captureAnalysee(secondesParlees: duree))
+        #expect(actions == (duree > 0 ? [.envoyerAuWorker] : [.pastille(.annule)]))
+        _ = m.recevoir(.texteRecu("Mot"))
+        _ = m.recevoir(.clicPastille)
+        #expect(m.doitTranscrire(0.2) == false)
+    }
 }

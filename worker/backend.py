@@ -1,4 +1,5 @@
 """Adaptateurs ASR. Un seul moteur est chargé dans chaque processus."""
+import os
 import sys
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -10,6 +11,10 @@ class Backend:
     def __init__(self, modele):
         self.modele = modele
         self.chemin = modele_local(modele=modele)
+        verrou = Path(__file__).resolve().parent / 'modeles.json'
+        if verrou.exists() or (verrou.parent / '.version-installee').exists():
+            from integrite import verifier_modele
+            verifier_modele(modele, self.chemin, verrou)
         with redirect_stdout(sys.stderr):
             if modele == 'whisper':
                 import mlx_whisper
@@ -33,6 +38,9 @@ class Backend:
                 resultat, passes = transcrire_limite(self.decode, audio, dict(
                     path_or_hf_repo=self.chemin, language='fr', initial_prompt=prompt or None,
                     condition_on_previous_text=False, verbose=None))
+                if os.environ.get('DICTEE_PROTOCOLE') == '2':
+                    from filtres import nettoyer_segments
+                    return nettoyer_segments(resultat['segments']), passes
                 return nettoyer(s['text'] for s in resultat['segments']), passes
             import mlx.core as mx
             options = (dict(language='fr', batch_size=1, max_tokens=512)

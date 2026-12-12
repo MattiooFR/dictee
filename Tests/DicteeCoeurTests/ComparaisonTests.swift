@@ -12,7 +12,7 @@ func finComparaisonSansCollage() {
 }
 
 @Test("la comparaison enchaîne les modèles et restaure le choix initial")
-func comparaisonSuccessive() async throws {
+@MainActor func comparaisonSuccessive() async throws {
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/faux-worker.py")
     let t = Transcripteur(executable: URL(fileURLWithPath: "/usr/bin/python3"), arguments: [script.path, "modele"])
     defer { t.arreter() }
@@ -31,7 +31,8 @@ func comparaisonSuccessive() async throws {
 @Test("le menu permet d'activer et de désactiver le mode comparaison")
 @MainActor func menuComparaison() {
     _ = NSApplication.shared
-    let c = Coordinateur(racine: URL(fileURLWithPath: "/tmp/dictee-test"))
+    let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    let c = Coordinateur(racine: temp, donnees: temp, afficherPastille: false)
     let menu = NSMenu(); menu.autoenablesItems = false
     c.menuNeedsUpdate(menu)
     let titre = "Mode comparaison (3 modèles)"
@@ -46,7 +47,7 @@ func comparaisonSuccessive() async throws {
 }
 
 @Test("comparaison réelle d'un WAV avec les trois moteurs", .enabled(if: ProcessInfo.processInfo.environment["DICTEE_TEST_MODELE"] == "1"))
-func comparaisonReelle() async throws {
+@MainActor func comparaisonReelle() async throws {
     let racine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let t = Transcripteur(executable: racine.appendingPathComponent(".venv/bin/python"), arguments: [racine.appendingPathComponent("worker/transcribe.py").path])
     defer { t.arreter() }
@@ -64,7 +65,7 @@ func comparaisonReelle() async throws {
 }
 
 @Test("une erreur sur un modèle laisse les autres comparaisons se terminer")
-func comparaisonAvecErreur() async throws {
+@MainActor func comparaisonAvecErreur() async throws {
     let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/faux-worker.py")
     let t = Transcripteur(executable: URL(fileURLWithPath: "/usr/bin/python3"), arguments: [script.path, "erreur_parakeet"])
     defer { t.arreter() }

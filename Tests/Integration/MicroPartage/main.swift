@@ -1,5 +1,5 @@
 // Test matériel explicite, à lancer depuis la racine du dépôt :
-// swiftc Tests/Integration/MicroPartage/main.swift Sources/DicteeCoeur/AudioWAV.swift Sources/DicteeCoeur/Micro.swift -o /tmp/dictee-test-micro-partage
+// swiftc -swift-version 6 Tests/Integration/MicroPartage/main.swift Sources/DicteeCoeur/AudioWAV.swift Sources/DicteeCoeur/Micro.swift -o /tmp/dictee-test-micro-partage
 // /tmp/dictee-test-micro-partage
 //
 // Utilise le micro pendant environ 6 secondes, sans conserver ni transcrire
@@ -13,7 +13,7 @@ import Foundation
 import CoreAudio
 setbuf(stdout, nil)
 func journaliser(_ texte: String) { print(texte) }
-func capture(_ micro: Micro, _ label: String) throws {
+@MainActor func capture(_ micro: Micro, _ label: String) throws {
     let start = Date()
     try micro.demarrer()
     print(label, "startup seconds", Date().timeIntervalSince(start))
@@ -28,7 +28,7 @@ micro.preparer()
 let other = AVAudioEngine()
 try other.inputNode.setVoiceProcessingEnabled(true)
 other.inputNode.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-other.inputNode.installTap(onBus: 0, bufferSize: 1024, format: other.inputNode.outputFormat(forBus: 0)) { _, _ in }
+try Micro.installerTap(other.inputNode, format: other.inputNode.outputFormat(forBus: 0)) { _, _ in }
 try other.start()
 try capture(micro, "shared 1")
 precondition(other.isRunning, "Other client stopped")
