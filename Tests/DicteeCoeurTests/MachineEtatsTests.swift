@@ -203,18 +203,15 @@ func interruptionConserveLaPhrase() {
     #expect(m.etat == .repos)
 }
 
-@Test("une interruption garde aussi le dernier mot bref, sans envoyer le silence")
-func motInterrompu() {
-    for duree in [0.0, 0.2, 0.4] {
-        var m = MachineEtats()
-        _ = m.recevoir(.appui)
-        _ = m.recevoir(.gardeEcoulee)
-        _ = m.recevoir(.autreTouche)
-        #expect(m.doitTranscrire(duree) == (duree > 0))
-        let actions = m.recevoir(.captureAnalysee(secondesParlees: duree))
-        #expect(actions == (duree > 0 ? [.envoyerAuWorker] : [.pastille(.annule)]))
-        _ = m.recevoir(.texteRecu("Mot"))
-        _ = m.recevoir(.clicPastille)
-        #expect(m.doitTranscrire(0.2) == false)
+@Test("une autre touche et le relâchement suivent la même séquence de traitement")
+func arretsEquivalents() {
+    for duree in [0.0, 0.2, 0.4, 3.0] {
+        func parcours(_ arret: Evenement) -> [Action] {
+            var m = MachineEtats()
+            let sequence: [Evenement] = [.appui, .gardeEcoulee, arret, .relachement,
+                                         .captureAnalysee(secondesParlees: duree), .texteRecu("Phrase")]
+            return sequence.flatMap { m.recevoir($0) }
+        }
+        #expect(parcours(.autreTouche) == parcours(.relachement))
     }
 }

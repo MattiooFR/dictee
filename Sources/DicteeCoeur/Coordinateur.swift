@@ -11,7 +11,6 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
     public static let fenetreTripleAppui: TimeInterval = 0.9
     public static let appuisPourHistorique = 3
 
-    private var destination: Destination?
     private var aCopier: String?
     private var expirationCopie: DispatchWorkItem?
     private var collageDiffere = false
@@ -205,11 +204,9 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
 
         case .demarrerCapture:
             collageDiffere = false
-            destination = nil
             pastille.repositionner()
             do {
                 try micro.demarrer()
-                if !modeComparaison { destination = .actuelle() }
                 journaliser("capture micro démarrée")
             }
             catch {
@@ -235,7 +232,6 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             dureeMaxEnCours?.cancel(); dureeMaxEnCours = nil
 
         case .abandonnerCapture:
-            destination = nil
             let abandonnes = micro.arreter()
             journaliser("capture abandonnée : \(abandonnes.count) échantillons")
             transcripteur.finCapture()
@@ -244,7 +240,6 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             relachementDepuis = ProcessInfo.processInfo.systemUptime
             let echantillons = micro.arreter()
             let audios = prive ? temporaires : self.audios
-            let capture = machine
             // Analyse et sérialisation hors de la file UI. La machine reste en
             // transcription et refuse une seconde capture pendant cette étape.
             fileAudio.async { [weak self] in
@@ -254,7 +249,7 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
                 journaliser(String(format: "capture terminée : %d échantillons, %.3f s, pic %.1f dBFS, %.3f s au-dessus du seuil",
                                    echantillons.count, Double(echantillons.count) / 16000, db, parlees))
                 do {
-                    let wav = capture.doitTranscrire(parlees)
+                    let wav = parlees >= MachineEtats.secondesParoleMinimum
                         ? try audios.ajouter(echantillons) : nil
                     DispatchQueue.main.async { [weak self] in
                         guard let self else { return }
@@ -300,14 +295,13 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             fenetreHistorique.ouvrir()
 
         case .coller(let texte):
-            if Collage.coller(texte, dans: destination) {
+            if Collage.coller(texte) {
                 aCopier = nil
                 if let debut = relachementDepuis {
                     journaliser(String(format: "latence relâchement → collage envoyé : %.3f s",
                                        ProcessInfo.processInfo.systemUptime - debut))
                 }
             } else { proposerCopie(texte) }
-            destination = nil
             relachementDepuis = nil
 
         case .pastille(let etat):
@@ -333,7 +327,6 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
     private func conserverOuEffacer(_ wav: URL, motif: String) {
         if prive { effacerTemporaire(wav) }
         journaliser(prive ? "Transcription privée sans résultat" : "Transcription sans résultat · audio à réessayer")
-        destination = nil
         relachementDepuis = nil
         let suite = prive ? " · session privée" : " · menu micro pour réessayer"
         appliquer(machine.recevoir(.echec(motif + suite)))
@@ -537,7 +530,6 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         guard machine.etat == .repos, let wav = item.representedObject as? URL,
               FileManager.default.fileExists(atPath: wav.path) else { return }
         guard !prive, !changement else { return }
-        destination = modeComparaison ? nil : .actuelle()
         collageDiffere = false
         wavCourant = wav
         relachementDepuis = ProcessInfo.processInfo.systemUptime

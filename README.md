@@ -156,9 +156,10 @@ French settings are built into each deployed release.
 
 ## Privacy and recovery
 
-Automatic paste requires the same editable field and an unchanged clipboard.
-If the target cannot be verified, use **Copier la dernière dictée** in the
-microphone menu within five minutes, before the next successful dictation.
+Dictée replaces the clipboard and sends **⌘V** to the frontmost app without
+checking the focused field. Keep the intended field in focus until paste completes.
+If the shortcut cannot be sent, use **Copier la dernière dictée** in the
+microphone menu within five minutes.
 The operating system still receives shortcuts. Clipboard managers can retain pasted text.
 
 **Session privée** disables new history, archives, comparison and retries.

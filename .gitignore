@@ -1,6 +1,6 @@
 .build/
 .venv/
-*.app/
+*.app
 .DS_Store
 __pycache__/
 worker/tests/fixtures/

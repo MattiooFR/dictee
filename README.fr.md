@@ -3,10 +3,9 @@
 *[English version](README.md)*
 
 Dictée vocale globale sur macOS, 100 % locale. Maintiens **⌘ droite**, parle,
-relâche. Dictée transcrit localement puis tente le collage dans le champ
-de départ. Si le champ ou le presse-papier a changé, le menu micro propose
-**Copier la dernière dictée** pendant cinq minutes, jusqu’à la prochaine dictée
-réussie ou au changement de mode privé.
+relâche. Dictée transcrit localement, remplace le presse-papier par le texte
+et envoie **⌘V** à l’application au premier plan. Garde le curseur à l’endroit
+voulu jusqu’au collage, même si tu utilises un raccourci pendant la dictée.
 
 **Pendant une dictée, une autre touche déclenche immédiatement la transcription.**
 Le raccourci macOS reste actif. Dans les 250 premières millisecondes, il reste
@@ -153,10 +152,11 @@ indique l'état :
 | Pulsation grise | Annulé (appui trop court, ou rien dit) |
 | Bandeau rouge | Erreur — détail dans le journal |
 
-Le collage exige un champ modifiable reconnu par l’accessibilité macOS.
-Un champ protégé ou non reconnu suspend le collage automatique. Le texte
-collé passe par le presse-papier système et peut rester accessible aux
-gestionnaires de presse-papier. La coche ne confirme pas la réception.
+Dictée ne vérifie ni le champ actif ni le contenu du presse-papier.
+Si le raccourci change de fenêtre, le texte peut donc y être collé.
+Les gestionnaires de presse-papier peuvent conserver le texte.
+La coche confirme l’envoi de ⌘V. En cas d’échec d’envoi, le menu micro propose
+**Copier la dernière dictée** pendant cinq minutes.
 Le menu micro propose également **Démarrer une dictée** et **Arrêter et transcrire**.
 
 ## Vocabulaire
@@ -267,7 +267,7 @@ le collage dans une vraie application. À dérouler après chaque `./build.sh`.
 - [ ] Même chose dans Chrome, Slack et VS Code
 - [ ] ⌘ droite brève → pulsation grise, rien d'inséré
 - [ ] ⌘ droite + C avant 250 ms → copie normale, aucune dictée
-- [ ] Après plusieurs mots, touche pendant ⌘ droite → une seule transcription. Vérifier la copie manuelle si le raccourci modifie le presse-papier ou la cible
+- [ ] Après plusieurs mots, touche pendant ⌘ droite → une seule transcription. Vérifier un seul collage, même au relâchement de ⌘ droite
 - [ ] ⌘ **gauche** maintenue → aucune réaction
 - [ ] Silence de 3 s sous ⌘ droite → pulsation grise, aucune demande de
       transcription (le réveil du moteur reste possible)

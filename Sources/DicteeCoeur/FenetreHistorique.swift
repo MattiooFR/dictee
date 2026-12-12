@@ -47,10 +47,10 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
     private var affichees: [Dictee] = []
     /// Application au premier plan au moment de l'ouverture : c'est là que le
     /// texte devra retourner.
-    private var appPrecedente: Destination?
+    private var appPrecedente: NSRunningApplication?
 
     var surSuppression: (() -> Void)?
-    var surRecoller: ((String, Destination?) -> Void)?
+    var surRecoller: ((String, NSRunningApplication?) -> Void)?
 
     public init(historique: Historique, archive: ArchiveAudio) {
         self.historique = historique
@@ -59,7 +59,7 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
     }
 
     public func ouvrir() {
-        appPrecedente = Destination.actuelle()
+        appPrecedente = NSWorkspace.shared.frontmostApplication
         if fenetre == nil { construire() }
         rafraichir()
         // Un agent (LSUIElement) peut activer une fenêtre : c'est nécessaire
@@ -293,10 +293,8 @@ public final class FenetreHistorique: NSObject, NSTableViewDataSource,
 
     @objc private func clicLigne() {
         guard table.clickedRow >= 0, table.clickedRow < affichees.count else { return }
-        let revision = NSPasteboard.general.clearContents()
-        if NSPasteboard.general.setString(affichees[table.clickedRow].texte, forType: .string) {
-            appPrecedente?.revision = revision
-        }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(affichees[table.clickedRow].texte, forType: .string)
     }
 
     @objc private func copierAudio(_ b: BoutonLigne) {

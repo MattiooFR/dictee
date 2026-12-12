@@ -129,20 +129,18 @@ func accesConcurrents() async throws {
     #expect(h.rechercher("ELEMENT").count == 32)
 }
 
-@Test("le collage ne passe que si la cible et le presse-papier restent identiques")
-@MainActor func gardeCollage() {
-    for scenario in ["ok", "app", "champ", "copieAvant", "copieApres", "refus", "interruption"] {
-        var controle = 0, revision = scenario == "copieAvant" ? 3 : 2, envois = 0
-        let ok = Collage.envoyer(revision: 2, cibleValide: {
-            controle += 1
-            return !["app", "champ"].contains(scenario) && !(scenario == "interruption" && controle == 2)
-        }, compteur: { revision }, ecrire: {
-            revision = scenario == "copieApres" ? 4 : 3
-            return scenario == "refus" ? nil : 3
-        }, frapper: { envois += 1; return true })
-        #expect(ok == (scenario == "ok"))
-        #expect(envois == (ok ? 1 : 0))
+@Test("la dictée remplace le contenu précédent puis déclenche exactement un collage")
+@MainActor func collageDirect() {
+    let presse = NSPasteboard.withUniqueName()
+    defer { presse.releaseGlobally() }
+    presse.clearContents()
+    presse.setString("contenu fictif", forType: .string)
+    var envois = 0
+    let ok = Collage.coller("Phrase dictée", presse: presse) {
+        envois += 1
+        return presse.string(forType: .string) == "Phrase dictée"
     }
+    #expect(ok && envois == 1)
 }
 
 @Test("les raccourcis et arrêts verrouillés ne comptent pas comme des appuis brefs")
@@ -229,4 +227,17 @@ func sauvegardeLocale() throws {
     try Data(contentsOf: f).dropLast().write(to: f)
     #expect(throws: Error.self) { try Sauvegarde.restaurer(f, vers: autre, phrase: mot) }
     #expect(!FileManager.default.fileExists(atPath: autre.path))
+}
+
+@Test("un second lancement est bloqué jusqu’à la fin du premier")
+func instanceUnique() throws {
+    let dir = try temporaire()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    func lancerDeuxFois() throws {
+        guard let premier = try Instance(dossier: dir) else { Issue.record("premier lancement refusé"); return }
+        defer { withExtendedLifetime(premier) {} }
+        #expect(try Instance(dossier: dir) == nil)
+    }
+    try lancerDeuxFois()
+    #expect(try Instance(dossier: dir) != nil)
 }

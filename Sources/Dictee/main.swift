@@ -98,12 +98,16 @@ case .some(let inconnu):
     print(aide)
     exit(2)
 case nil:
-    let racine = URL(fileURLWithPath:
-        ProcessInfo.processInfo.environment["DICTEE_ROOT"]
-        ?? FileManager.default.currentDirectoryPath)
+    guard let instance = try Instance() else { exit(0) }
+    let bundle = Bundle.main.bundleURL
+    let racine = ProcessInfo.processInfo.environment["DICTEE_ROOT"].map { URL(fileURLWithPath: $0) }
+        ?? (bundle.pathExtension == "app" ? bundle.deletingLastPathComponent()
+            : URL(fileURLWithPath: FileManager.default.currentDirectoryPath))
     let app = NSApplication.shared
     app.setActivationPolicy(.accessory)   // agent : pas d'icône dans le Dock
     let coordinateur = Coordinateur(racine: racine)
-    coordinateur.demarrer()
-    app.run()
+    withExtendedLifetime(instance) {
+        coordinateur.demarrer()
+        app.run()
+    }
 }

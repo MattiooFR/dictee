@@ -33,20 +33,11 @@ public struct MachineEtats: Sendable {
     public private(set) var etat: Etat = .repos
     public static let secondesParoleMinimum: Double = 0.4
 
-    /// Après une interruption, un mot bref mérite aussi le passage au VAD.
-    /// Le silence numérique reste exclu avant toute écriture.
-    private var interrompue = false
-
-    func doitTranscrire(_ secondes: Double) -> Bool {
-        interrompue ? secondes > 0 : secondes >= Self.secondesParoleMinimum
-    }
-
     public init() {}
 
     public mutating func recevoir(_ e: Evenement) -> [Action] {
         switch (etat, e) {
         case (.repos, .appui):
-            interrompue = false
             // La capture démarre avant la garde : attendre ferait perdre le premier mot.
             etat = .capture(gardeFranchie: false)
             return [.demarrerCapture, .armerGarde, .armerDureeMax]
@@ -69,7 +60,6 @@ public struct MachineEtats: Sendable {
         case (.capture(gardeFranchie: true), .autreTouche),
              (.capture(gardeFranchie: true), .relachement),
              (.capture(gardeFranchie: _), .dureeMax):
-            interrompue = e == .autreTouche
             etat = .transcription
             // Le rotor est posé AVANT la clôture : celle-ci produit l'événement
             // suivant, dont l'état d'affichage doit pouvoir recouvrir le rotor
@@ -78,7 +68,6 @@ public struct MachineEtats: Sendable {
 
         // ── mode verrouillé : déclenché au clic, pas de touche à tenir ──
         case (.repos, .clicPastille):
-            interrompue = false
             etat = .captureVerrouillee
             return [.demarrerCapture, .preparerModele, .armerDureeMax, .pastille(.ecoute)]
 
@@ -103,7 +92,7 @@ public struct MachineEtats: Sendable {
 
         case (.transcription, .captureAnalysee(let sec)):
             // Whisper hallucine sur le silence : ne pas l'appeler est la seule parade.
-            if !doitTranscrire(sec) { etat = .repos; return [.pastille(.annule)] }
+            if sec < Self.secondesParoleMinimum { etat = .repos; return [.pastille(.annule)] }
             return [.envoyerAuWorker]
 
         case (.transcription, .comparaisonTerminee):
