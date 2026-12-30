@@ -6,9 +6,15 @@ MODELES = {
                     fichiers=('config.json',)),
     'parakeet': dict(repo='mlx-community/parakeet-tdt-0.6b-v3', dossier='',
                      fichiers=('config.json', 'model.safetensors', 'tokenizer.model')),
-    'cohere': dict(repo='littoralai/cohere-transcribe-mlx-8bit', dossier='',
-                   fichiers=('config.json', 'model.safetensors', 'tokenizer.model',
-                             'tokenizer_config.json', 'special_tokens_map.json')),
+    'cohere': dict(repo='mlx-community/cohere-transcribe-2.0-8bit', dossier='',
+                   fichiers=('config.json', 'model.safetensors', 'tokenizer.json',
+                             'tokenizer_config.json', 'processor_config.json')),
+    'cohere-nano': dict(repo='mlx-community/cohere-transcribe-2.0-nano-8bit', dossier='',
+                        fichiers=('config.json', 'model.safetensors', 'tokenizer.json',
+                                  'tokenizer_config.json', 'processor_config.json')),
+    # Le dépôt contient les 75 langues : ne prendre que le modèle français-allemand.
+    'tinyasr': dict(repo='TelegramMessenger/TinyASR', dossier='models',
+                    fichiers=('fr-de.tzf.gz', 'silero_vad.onnx.gz'), exact=True),
 }
 MODELE = MODELES['whisper']['repo']  # compatibilité des scripts existants
 

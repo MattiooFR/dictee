@@ -11,6 +11,11 @@ from pathlib import Path
 import pytest
 
 RACINE = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(RACINE))
+from moteur import MODELES
+
+# TinyASR calcule sur le processeur, sans mémoire MLX.
+SANS_MLX = {'tinyasr'}
 
 
 def lire(worker, timeout=60):
@@ -22,7 +27,7 @@ def lire(worker, timeout=60):
     return json.loads(ligne)
 
 
-@pytest.fixture(scope='module', params=['whisper', 'parakeet', 'cohere'])
+@pytest.fixture(scope='module', params=list(MODELES))
 def worker(request):
     p = subprocess.Popen([sys.executable, str(RACINE / 'transcribe.py')], cwd=RACINE,
                          env={**os.environ, 'HF_HUB_OFFLINE': '1', 'DICTEE_PROTOCOLE': '2', 'DICTEE_MODEL': request.param},
@@ -36,7 +41,8 @@ def worker(request):
     try:
         r = lire(p)
         assert r.get('ready') is True, r
-        assert r['metrics']['active_mib'] > 100
+        assert request.param in SANS_MLX or r['metrics']['active_mib'] > 100
+        p.modele = request.param
         yield p
     finally:
         p.stdin.close()
@@ -76,7 +82,7 @@ def test_le_silence_ne_produit_aucun_texte(worker, wav_silence):
 def test_purge_reveil_et_nouvelle_dictee(worker, wav_parole):
     purge = demander(worker, cmd='purge')
     assert purge['metrics']['cache_mib'] == 0
-    assert purge['metrics']['active_mib'] > 100
+    assert worker.modele in SANS_MLX or purge['metrics']['active_mib'] > 100
     warm = demander(worker, cmd='warmup')
     assert warm['done'] == 'warmup'
     assert warm['metrics']['cache_mib'] < 544  # allocations arrondies / plafond souple

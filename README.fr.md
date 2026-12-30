@@ -347,33 +347,62 @@ Le menu micro → **Modèle local** propose :
 
 - **Whisper Large V3 Turbo** : modèle par défaut, avec vocabulaire personnalisé.
 - **Parakeet TDT 0.6B v3** : détection automatique de la langue.
-- **Cohere Transcribe · 8 bits** : transcription en français.
-  Poids : `littoralai/cohere-transcribe-mlx-8bit`, compatibles avec `mlx-audio`.
-  Le miroir `mlx-community/cohere-transcribe-03-2026-mlx-8bit` vise
-  `mlx-speech` et ne convient pas à cet adaptateur. Le chargement strict
-  refuse les poids incompatibles.
+- **Cohere Transcribe 2 · 8 bits** : transcription en français, 2,6 Go.
+  Poids : `mlx-community/cohere-transcribe-2.0-8bit`. Il remplace la première
+  version de Cohere Transcribe, dont les poids ne sont plus en ligne. Si tu
+  l’utilisais, relance `./install.sh cohere`.
+- **Cohere Transcribe 2 Nano · 8 bits** : le même en plus petit, 565 Mo.
+  Poids : `mlx-community/cohere-transcribe-2.0-nano-8bit`.
+  Les deux Cohere retirent les hésitations et les répétitions du texte.
+- **TinyASR** : modèle de Telegram pour le français, 34 Mo. Il calcule sur le
+  processeur, sans la carte graphique.
+  Poids : `TelegramMessenger/TinyASR`, fichier `fr-de` seulement.
 
 Le choix est enregistré dans `~/.config/dictee/config.json` sous la clé
-`"modele"` (`"whisper"`, `"parakeet"` ou `"cohere"`). Le menu applique le
-changement sans relancer l’app, uniquement au repos. Le processus précédent
+`"modele"` (`"whisper"`, `"parakeet"`, `"cohere"`, `"cohere-nano"` ou
+`"tinyasr"`). Le menu applique le changement sans relancer l’app, uniquement au
+repos. Le processus précédent
 est arrêté avant de charger le suivant. En mode équilibré, le nouveau modèle
 se charge à la prochaine dictée ; en mode toujours prêt, il démarre aussitôt.
 Les anciennes configurations continuent d’utiliser Whisper.
 
-Installer les trois modèles, puis démarrer la version mise à jour :
+Installer les cinq modèles, puis démarrer la version mise à jour :
 
 ```bash
 ./install.sh tous
 ```
 
-Pour ajouter seulement les deux nouveaux modèles à une installation existante,
-lancer `./install.sh parakeet cohere`. L’installation met à jour le manifeste
+Pour ajouter seulement les deux derniers modèles à une installation existante,
+lancer `./install.sh tinyasr cohere-nano`. L’installation met à jour le manifeste
 de la nouvelle version. Un téléchargement manuel dans le cache ne suffit pas.
 
 Les téléchargements sont explicites ; la dictée elle-même reste hors ligne.
 Un modèle absent produit un message indiquant la commande d’installation.
 Le vocabulaire personnalisé est utilisé uniquement par Whisper. Les filtres
-anti-hallucination propres à Whisper ne sont pas appliqués à Parakeet/Cohere.
+anti-hallucination propres à Whisper ne sont pas appliqués aux autres modèles.
+
+TinyASR passe par une petite bibliothèque fournie, `worker/lib/libtinyasr.dylib`,
+compilée depuis le [dépôt officiel](https://github.com/dkaraush/tinyasr) (licence
+Apache 2.0) à un commit figé. Son empreinte est vérifiée à chaque démarrage.
+`worker/construire_tinyasr.sh` la recompile (il faut Rust).
+
+#### Lequel choisir ?
+
+Mesure du 30/12/2026 sur un MacBook Pro M5 Max, avec 232 dictées réelles d’une
+seule personne, en français (67 minutes). Deux autres modèles, Parakeet et
+Qwen3-ASR, servent d’arbitres : seuls comptent les mots sur lesquels ils sont
+d’accord, dans les 192 dictées où ils le sont à 80 % ou plus.
+
+| Modèle | Mots faux | Temps médian par dictée |
+|---|---|---|
+| Cohere Transcribe 2 Nano | 2,4 % | 73 ms |
+| Whisper Large V3 Turbo | 3,9 % | 253 ms |
+| TinyASR | 4,1 % | 124 ms |
+
+L’écart entre Whisper et TinyASR est trop faible pour les départager ici. Le
+[comparatif de TinyASR](https://dkaraush.github.io/tinyasr/benchmark.html) place
+Whisper devant en français (5,46 % de mots faux contre 8,82 % sur FLEURS).
+Whisper reste le seul à utiliser ton vocabulaire personnalisé.
 
 Comparer le **même fichier WAV** (mono, PCM 16 bits, 16 kHz) :
 
@@ -381,32 +410,33 @@ Comparer le **même fichier WAV** (mono, PCM 16 bits, 16 kHz) :
 .venv/bin/python worker/comparer.py /chemin/essai.wav
 # Ajouter Whisper comme référence et répéter trois fois :
 .venv/bin/python worker/comparer.py /chemin/essai.wav \
-  --modeles whisper parakeet cohere --repetitions 3
+  --modeles whisper cohere-nano tinyasr --repetitions 3
 ```
 
 Chaque modèle tourne successivement dans un processus distinct. La commande
 renvoie une ligne JSON par modèle, avec le temps de démarrage/chauffe, les textes,
 le temps de préparation audio, le temps d’inférence et la mémoire MLX (MiB).
 Le temps `sec` inclut le traitement audio, mais pas le démarrage du modèle.
-La mémoire indiquée concerne MLX, pas toute la mémoire du processus.
+La mémoire indiquée concerne MLX, pas toute la mémoire du processus. Elle vaut
+zéro avec TinyASR, qui n’utilise pas MLX.
 Aucun fichier audio n’est envoyé sur le réseau ni ajouté à l’historique.
 Pour mesurer la qualité, comparer les textes à ce qui a réellement été dit ;
 un résultat sur une seule phrase ne constitue pas un classement général.
 
 #### Comparer depuis le menu macOS
 
-1. Dans le menu micro, coche **Mode comparaison (3 modèles)**.
+1. Dans le menu micro, coche **Mode comparaison (5 modèles)**.
 2. Dicte comme d’habitude avec ⌘ droite ou la pastille.
 3. Une fenêtre affiche le texte de chaque modèle, son temps de transcription,
    son temps de démarrage et son pic mémoire MLX.
 
-Le même enregistrement est traité successivement par Whisper, Parakeet et
-Cohere. Le modèle choisi pour la dictée normale est restauré ensuite. Les textes
+Le même enregistrement est traité successivement par les cinq modèles. Un modèle
+non installé affiche la commande à lancer. Le modèle choisi pour la dictée normale est restauré ensuite. Les textes
 se sélectionnent et se copient dans la fenêtre ; ils ne sont pas collés
 automatiquement ni ajoutés à l’historique. **Voir la dernière comparaison**
 rouvre les résultats pendant la session. Décoche le mode pour reprendre la
 dictée normale. Le mode est désactivé au lancement de l’application.
 
-Un modèle en erreur n’empêche pas les deux autres de terminer. L’audio est
-supprimé seulement si au moins un texte exploitable est obtenu. Si les trois
+Un modèle en erreur n’empêche pas les autres de terminer. L’audio est
+supprimé seulement si au moins un texte exploitable est obtenu. Si tous les
 modèles renvoient uniquement des réponses vides ou échouent, il reste disponible dans **Réessayer une dictée** pendant 24 heures.

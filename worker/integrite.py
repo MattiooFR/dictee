@@ -47,9 +47,12 @@ def verifier_paquets(dossier):
 
 def manifeste(modele, chemin):
     dossier = Path(chemin)
+    spec = description_modele(modele)
+    # Les poids peuvent être rangés dans un sous-dossier de la révision.
+    revision = dossier.parents[len(Path(spec['dossier']).parts) - 1] if spec['dossier'] else dossier
     fichiers = {p.name: empreinte(p) for p in dossier.iterdir()
-                if p.is_file() and p.suffix in {'.json', '.safetensors', '.npz', '.model', '.txt', '.vocab'}}
-    return {'repo': description_modele(modele)['repo'], 'revision': dossier.name, 'sha256': fichiers}
+                if p.is_file() and p.suffix in {'.json', '.safetensors', '.npz', '.model', '.txt', '.vocab', '.gz'}}
+    return {'repo': spec['repo'], 'revision': revision.name, 'sha256': fichiers}
 
 
 def verifier_modele(modele, chemin, verrou):

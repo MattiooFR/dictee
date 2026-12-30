@@ -8,9 +8,11 @@ func persistanceModele() throws {
     defer { try? FileManager.default.removeItem(at: url) }
     #expect(Configuration.charger(url).modele == .whisper)
     var config = Configuration()
-    config.modele = .cohere
-    try config.enregistrer(url)
-    #expect(Configuration.charger(url).modele == .cohere)
+    for modele in ModeleLocal.allCases {
+        config.modele = modele
+        try config.enregistrer(url)
+        #expect(Configuration.charger(url).modele == modele)
+    }
     try Data(#"{"modele":"inconnu"}"#.utf8).write(to: url)
     #expect(Configuration.charger(url).modele == .whisper)
 }

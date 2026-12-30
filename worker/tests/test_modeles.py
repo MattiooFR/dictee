@@ -26,10 +26,10 @@ def test_parakeet_exige_tokenizer(tmp_path):
 
 
 def test_cohere_exige_tokenizers(tmp_path):
-    snap = cache_modele(tmp_path, 'littoralai/cohere-transcribe-mlx-8bit', '',
-        ['model.safetensors', 'tokenizer.model', 'tokenizer_config.json', 'special_tokens_map.json'])
+    snap = cache_modele(tmp_path, 'mlx-community/cohere-transcribe-2.0-8bit', '',
+        ['model.safetensors', 'tokenizer.json', 'tokenizer_config.json', 'processor_config.json'])
     assert modele_local(tmp_path, 'cohere') == str(snap)
-    (snap / 'tokenizer.model').unlink()
+    (snap / 'tokenizer.json').unlink()
     with pytest.raises(FileNotFoundError):
         modele_local(tmp_path, 'cohere')
 
@@ -44,7 +44,7 @@ def test_chargement_strict_et_options_natives(monkeypatch):
     import numpy as np
     import backend
     from mlx_audio.stt import utils
-    appels = []
+    appels, types_demandes = [], []
     class Modele:
         def generate(self, audio, **options):
             appels.append(options)
@@ -52,17 +52,18 @@ def test_chargement_strict_et_options_natives(monkeypatch):
     def load(path, **options):
         assert isinstance(path, Path)
         assert options['strict'] is True  # pas de poids manquants silencieusement ignorés
-        assert options['model_type'] in ('parakeet', 'cohere_asr')
+        types_demandes.append(options['model_type'])
         return Modele()
     monkeypatch.setattr(backend, 'modele_local', lambda **kw: '/modele-local')
     monkeypatch.setattr(utils, 'load', load)
-    for nom in ['cohere', 'parakeet']:
+    for nom in ['cohere', 'parakeet', 'cohere-nano']:
         moteur = backend.Backend(nom)
         assert moteur.transcrire(np.zeros(16000, dtype=np.float32)) == ('À bientôt.', 1)
-    assert appels[0]['language'] == 'fr'
-    assert appels[0]['batch_size'] == 1
+    assert appels[0] == {'verbose': False, 'language': 'fr', 'transcript_mode': 'clean'}
     assert appels[1]['chunk_duration'] == 30
     assert 'initial_prompt' not in appels[1]
+    assert appels[2] == {'verbose': False, 'language': 'fr', 'transcript_mode': 'clean'}
+    assert types_demandes == ['cohere_asr_v2', 'parakeet', 'cohere_asr_v2']
 
 
 def test_comparaison_remonte_une_erreur_de_modele(monkeypatch, tmp_path):
@@ -84,3 +85,47 @@ def test_installeur_sans_argument_reutilise_whisper(tmp_path):
                             env={**os.environ, 'HF_HUB_CACHE': str(tmp_path), 'HF_HUB_OFFLINE': '1'})
     assert result.returncode == 0, result.stderr
     assert str(snap) in result.stdout
+
+
+def test_tinyasr_range_dans_un_sous_dossier(tmp_path):
+    from integrite import manifeste
+    snap = cache_modele(tmp_path, 'TelegramMessenger/TinyASR', 'models', ['fr-de.tzf.gz'])
+    with pytest.raises(FileNotFoundError):
+        modele_local(tmp_path, 'tinyasr')
+    (snap / 'silero_vad.onnx.gz').write_text('vad')
+    assert modele_local(tmp_path, 'tinyasr') == str(snap)
+    m = manifeste('tinyasr', snap)
+    assert m['revision'] == 'abc123'  # la révision, pas le nom du sous-dossier
+    assert {'fr-de.tzf.gz', 'silero_vad.onnx.gz'} <= set(m['sha256'])
+
+
+def test_tinyasr_ne_telecharge_que_le_francais(monkeypatch):
+    import huggingface_hub
+    import installer_modele
+    demandes, essais = [], []
+    def local(modele):
+        essais.append(modele)
+        if len(essais) == 1:
+            raise FileNotFoundError()
+        return '/modele'
+    monkeypatch.setattr(installer_modele, 'modele_local', local)
+    monkeypatch.setattr(huggingface_hub, 'snapshot_download', lambda **kw: demandes.append(kw))
+    assert installer_modele.installer('tinyasr') == '/modele'
+    assert demandes == [{'repo_id': 'TelegramMessenger/TinyASR',
+                         'allow_patterns': ['models/fr-de.tzf.gz', 'models/silero_vad.onnx.gz']}]
+
+
+def test_bibliotheque_tinyasr_fournie_et_intacte(tmp_path):
+    import moteur_tinyasr
+    assert moteur_tinyasr.charger_bibliotheque().tinyasr_version() == moteur_tinyasr.VERSION
+    copie = tmp_path / 'libtinyasr.dylib'
+    copie.write_bytes(moteur_tinyasr.BIBLIOTHEQUE.read_bytes() + b'x')
+    with pytest.raises(ValueError, match='modifiée'):
+        moteur_tinyasr.charger_bibliotheque(copie)
+
+
+def test_tinyasr_assemble_les_mots():
+    from moteur_tinyasr import assembler
+    assert assembler([]) == ''
+    assert assembler([{'text': 'Bonjour'}, {'text': 'à'}, {'text': 'tous.'}]) == 'Bonjour à tous.'
+    assert assembler([{'text': 'l’'}, {'text': 'été', 'join': True}]) == 'l’été'

@@ -10,7 +10,7 @@ Hold **Right ⌘**, speak and release. Pressing another key after the 250 ms
 guard immediately transcribes the speech already captured. Earlier key
 combinations remain ordinary shortcuts. Hands-free mode lets you type while recording.
 
-Dictée runs locally on Apple Silicon Macs. Whisper and Cohere use French.
+Dictée runs locally on Apple Silicon Macs. Whisper, Cohere and TinyASR use French.
 Parakeet detects the language. The installer downloads missing models.
 Transcription runs offline.
 
@@ -240,7 +240,7 @@ are in French.
 ## Known limitations
 
 - Apple Silicon only
-- French for Whisper and Cohere
+- French for Whisper, Cohere and TinyASR
 - Advanced settings use a local JSON file
 - Right ⌘ is not remappable without editing `Declencheur.swift`
 
@@ -272,19 +272,39 @@ LaunchAgent configuration if available. Logs rotate in ~/.config/dictee/dictee.l
 ### Local model selection
 
 The microphone menu → **Modèle local** switches between Whisper Large V3 Turbo
-(the default), Parakeet TDT 0.6B v3, and Cohere Transcribe 8-bit. The selection
+(the default), Parakeet TDT 0.6B v3, Cohere Transcribe 2 8-bit (2.6 GB), Cohere Transcribe 2
+Nano 8-bit (565 MB) and Telegram's TinyASR (34 MB, runs on the CPU). The selection
 persists and takes effect without restarting the app. Switching is allowed only
 while idle; the previous worker exits before the next model loads.
 
-Run `./install.sh tous` to install all three models and update the app.
+Run `./install.sh tous` to install all five models and update the app, or
+`./install.sh tinyasr cohere-nano` to add only the two latest ones.
 Transcription remains offline after this explicit download. Custom vocabulary
 is supported only with Whisper.
+
+Measured on December 30, 2026 on an M5 Max with 232 real French dictations from
+one speaker (67 minutes). Parakeet and Qwen3-ASR act as referees: only words they
+agree on count, in the 192 dictations where they agree on 80% or more.
+
+| Model | Wrong words | Median time per dictation |
+|---|---|---|
+| Cohere Transcribe 2 Nano | 2.4% | 73 ms |
+| Whisper Large V3 Turbo | 3.9% | 253 ms |
+| TinyASR | 4.1% | 124 ms |
+
+The gap between Whisper and TinyASR is too small to call here. TinyASR's
+[own benchmark](https://dkaraush.github.io/tinyasr/benchmark.html) puts Whisper
+ahead in French (5.46% vs 8.82% on FLEURS).
+
+TinyASR uses the bundled `worker/lib/libtinyasr.dylib`, built from a pinned commit
+of the [official repository](https://github.com/dkaraush/tinyasr) (Apache 2.0) by
+`worker/construire_tinyasr.sh`. Its hash is checked at every start.
 
 Compare the same mono, 16-bit PCM, 16 kHz WAV locally:
 
 ```bash
 .venv/bin/python worker/comparer.py /path/to/sample.wav \
-  --modeles whisper parakeet cohere --repetitions 3
+  --modeles whisper cohere-nano tinyasr --repetitions 3
 ```
 
 The JSON output separates startup, audio preparation, inference time, text and
@@ -292,7 +312,7 @@ MLX memory (MiB). Each model runs sequentially in its own process. See
 [the French documentation](README.fr.md#choisir-et-comparer-les-modèles-locaux)
 for configuration and installation details.
 
-To compare directly in the app, enable **Mode comparaison (3 modèles)** in the
+To compare directly in the app, enable **Mode comparaison (5 modèles)** in the
 microphone menu and dictate normally. A window shows each transcript, startup
 time, transcription time, and peak MLX memory. Models run sequentially and your
 normal model is restored afterwards. Text is selectable for copying; comparison

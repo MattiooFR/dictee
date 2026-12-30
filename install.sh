@@ -20,6 +20,7 @@ codesign --verify --strict "$RACINE/Dictee.app"
 
 mkdir "$RACINE/worker"
 cp worker/*.py worker/requirements.lock worker/paquets-macos-arm64-py311.json "$RACINE/worker/"
+cp -R worker/lib "$RACINE/worker/"
 uv venv --python 3.11 "$RACINE/.venv"
 PYTHON="$RACINE/.venv/bin/python"
 uv pip sync --python "$PYTHON" "$RACINE/worker/requirements.lock"

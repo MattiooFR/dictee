@@ -9,7 +9,7 @@ import tempfile
 import time
 
 from integrite import manifeste, verifier_paquets
-from moteur import MODELES, modele_local
+from moteur import MODELES, description_modele, modele_local
 
 ETIQUETTE = "com.dugmedia.dictee"
 
@@ -44,7 +44,9 @@ def valider(racine, ancien=None):
     if ancien:
         ancien_verrou = ancien / 'worker/modeles.json'
         if ancien_verrou.is_file():
-            attendus = json.loads(ancien_verrou.read_text())
+            # Une version peut changer la source d'un modèle : l'ancienne empreinte ne vaut plus.
+            attendus = {nom: m for nom, m in json.loads(ancien_verrou.read_text()).items()
+                        if nom in MODELES and m['repo'] == description_modele(nom)['repo']}
     for nom in MODELES:
         try:
             lieu = modele_local(modele=nom)

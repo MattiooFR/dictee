@@ -432,7 +432,7 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
             ajouter("Vocabulaire personnalisé : disponible avec Whisper").isEnabled = false
         }
         menu.addItem(.separator())
-        let comparaison = ajouter("Mode comparaison (3 modèles)", #selector(changerComparaison))
+        let comparaison = ajouter(ModeleLocal.titreComparaison, #selector(changerComparaison))
         comparaison.state = modeComparaison ? .on : .off
         comparaison.isEnabled = machine.etat == .repos && !prive
         if modeComparaison {

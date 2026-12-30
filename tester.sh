@@ -1,5 +1,5 @@
 #!/bin/bash
-# Sans téléchargement. La suite stricte a besoin des trois caches locaux.
+# Sans téléchargement. La suite stricte a besoin des caches de tous les modèles.
 set -euo pipefail
 cd "$(dirname "$0")"
 export HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1

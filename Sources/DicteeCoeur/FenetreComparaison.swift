@@ -41,7 +41,8 @@ public final class FenetreComparaison {
             if let r = resultat.reponse {
                 var valeurs = [String(format: "Transcription : %.0f ms", r.secondes * 1000)]
                 if let d = r.demarrageSecondes { valeurs.append(String(format: "Démarrage : %.2f s", d)) }
-                if let m = r.memoireMio { valeurs.append(String(format: "Pic MLX : %.2f Go", m * 1048576 / 1e9)) }
+                // TinyASR calcule sur le processeur : sa mémoire MLX vaut zéro.
+                if let m = r.memoireMio, m > 0 { valeurs.append(String(format: "Pic MLX : %.2f Go", m * 1048576 / 1e9)) }
                 mesures[resultat.modele]?.stringValue = valeurs.joined(separator: "  ·  ")
             }
         }
@@ -49,17 +50,17 @@ public final class FenetreComparaison {
     }
 
     private func construire() {
-        let f = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 660),
+        let f = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 780, height: 860),
                          styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         f.title = "Dictée — comparaison des modèles"
         f.isReleasedWhenClosed = false
-        f.minSize = NSSize(width: 650, height: 520)
+        f.minSize = NSSize(width: 650, height: 700)
         f.center()
         let pile = NSStackView()
         pile.orientation = .vertical; pile.alignment = .leading; pile.spacing = 10
         pile.distribution = .fill
         pile.translatesAutoresizingMaskIntoConstraints = false
-        let titre = NSTextField(labelWithString: "Un enregistrement, trois transcriptions")
+        let titre = NSTextField(labelWithString: "Un enregistrement, \(ModeleLocal.allCases.count) transcriptions")
         titre.font = .boldSystemFont(ofSize: 18)
         pile.addArrangedSubview(titre)
         let statut = NSTextField(wrappingLabelWithString: "Prêt à comparer")
@@ -83,12 +84,12 @@ public final class FenetreComparaison {
             scroll.documentView = texte
             textes[modele] = texte; pile.addArrangedSubview(scroll)
             scroll.widthAnchor.constraint(equalTo: pile.widthAnchor).isActive = true
-            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 80).isActive = true
+            scroll.heightAnchor.constraint(greaterThanOrEqualToConstant: 60).isActive = true
             if let premier = premierDefilement {
                 scroll.heightAnchor.constraint(equalTo: premier.heightAnchor).isActive = true
             } else { premierDefilement = scroll }
         }
-        let note = NSTextField(wrappingLabelWithString: "Même audio pour les trois modèles. Le temps de transcription exclut le démarrage. La mémoire MLX n’inclut pas toute la RAM de l’application.")
+        let note = NSTextField(wrappingLabelWithString: "Même audio pour tous les modèles. Le temps de transcription exclut le démarrage. La mémoire MLX n’inclut pas toute la RAM de l’application.")
         note.font = .systemFont(ofSize: 11); note.textColor = .secondaryLabelColor
         pile.addArrangedSubview(note)
         let contenu = NSView(); contenu.addSubview(pile); f.contentView = contenu

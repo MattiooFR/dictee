@@ -1,8 +1,8 @@
 # Dépendances directes. Installation reproductible : requirements.lock.
 mlx-whisper==0.4.3
-mlx==0.32.0
+mlx==0.33.0
 numpy==2.4.6
 huggingface-hub==1.27.0
 webrtcvad-wheels==2.0.14
 pytest==9.1.1
-mlx-audio[stt]==0.5.4
+mlx-audio[stt]==0.6.13

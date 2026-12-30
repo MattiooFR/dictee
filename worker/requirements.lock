@@ -3,11 +3,14 @@
 annotated-doc==0.0.5
     # via typer
 anyio==4.14.2
-    # via httpx
-certifi==2026.7.22
+    # via
+    #   httpx
+    #   mlx-audio
+certifi==2026.11.20
     # via
     #   httpcore
     #   httpx
+    #   mlx-audio
     #   requests
 cffi==2.1.1
     # via
@@ -17,13 +20,15 @@ charset-normalizer==3.5.1
     # via requests
 click==8.4.2
     # via huggingface-hub
-filelock==3.32.3
+filelock==4.7.0
     # via
     #   huggingface-hub
+    #   mlx-audio
     #   torch
 fsspec==2026.7.0
     # via
     #   huggingface-hub
+    #   mlx-audio
     #   torch
 h11==0.16.0
     # via httpcore
@@ -48,7 +53,10 @@ idna==3.18
 iniconfig==2.3.0
     # via pytest
 jinja2==3.1.6
-    # via torch
+    # via
+    #   mlx-audio
+    #   torch
+    #   transformers
 llvmlite==0.49.0
     # via numba
 markdown-it-py==4.2.0
@@ -59,14 +67,14 @@ mdurl==0.1.2
     # via markdown-it-py
 miniaudio==1.71
     # via mlx-audio
-mlx==0.32.0
+mlx==0.33.0
     # via
     #   -r worker/requirements.txt
     #   mlx-audio
     #   mlx-whisper
-mlx-audio==0.5.4
+mlx-audio==0.6.13
     # via -r worker/requirements.txt
-mlx-metal==0.32.0
+mlx-metal==0.33.0
     # via mlx
 mlx-whisper==0.4.3
     # via -r worker/requirements.txt
@@ -110,7 +118,9 @@ regex==2026.7.19
     #   tiktoken
     #   transformers
 requests==2.34.2
-    # via tiktoken
+    # via
+    #   mlx-audio
+    #   tiktoken
 rich==15.0.0
     # via typer
 safetensors==0.8.0
@@ -150,8 +160,10 @@ typing-extensions==4.16.0
     #   anyio
     #   huggingface-hub
     #   torch
-urllib3==2.7.0
-    # via requests
+urllib3==2.8.1
+    # via
+    #   mlx-audio
+    #   requests
 webrtcvad-wheels==2.0.14
     # via -r worker/requirements.txt
 zstandard==0.25.0

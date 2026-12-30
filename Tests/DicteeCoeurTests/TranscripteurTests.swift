@@ -140,6 +140,10 @@ func changementModele() async throws {
     #expect(try await resultat(t).get().texte == "parakeet")
     try t.changerModele(.cohere)
     #expect(try await resultat(t).get().texte == "cohere")
+    try t.changerModele(.cohereNano)
+    #expect(try await resultat(t).get().texte == "cohere-nano")
+    try t.changerModele(.tinyasr)
+    #expect(try await resultat(t).get().texte == "tinyasr")
 }
 
 @Test("changer de moteur pendant une capture est refusé et ne sauvegarde rien")
@@ -164,7 +168,7 @@ func changementSansSauvegarde() async throws {
     #expect(try await resultat(t).get().texte == "whisper")
 }
 
-@Test("les trois vrais modèles peuvent se succéder sans relancer l'application", .enabled(if: ProcessInfo.processInfo.environment["DICTEE_TEST_MODELE"] == "1"))
+@Test("les vrais modèles peuvent se succéder sans relancer l'application", .enabled(if: ProcessInfo.processInfo.environment["DICTEE_TEST_MODELE"] == "1"))
 func vraisModelesSuccessifs() async throws {
     let racine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let t = Transcripteur(executable: racine.appendingPathComponent(".venv/bin/python"),

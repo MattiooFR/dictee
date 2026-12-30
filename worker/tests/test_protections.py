@@ -104,3 +104,33 @@ def test_activation_attend_la_disparition_du_service(tmp_path, erreur_transitoir
     assert actif == nouveau
     assert essais == (2 if erreur_transitoire else 1)
     assert fichier.with_suffix('.precedent').read_bytes() == ancien
+
+
+def test_changement_de_source_d_un_modele_ne_bloque_pas_la_mise_a_jour(tmp_path, monkeypatch):
+    import deploiement
+    racine, ancien = tmp_path / 'neuve', tmp_path / 'ancienne'
+    for d in (racine, ancien):
+        (d / 'worker').mkdir(parents=True)
+    whisper = {'repo': deploiement.description_modele('whisper')['repo'], 'revision': 'a', 'sha256': {}}
+    monkeypatch.setattr(deploiement, 'verifier_paquets', lambda _: None)
+    monkeypatch.setattr(deploiement, 'manifeste', lambda nom, _: whisper)
+
+    def local(modele):
+        if modele != 'whisper':
+            raise FileNotFoundError(modele)
+        return '/whisper'
+    monkeypatch.setattr(deploiement, 'modele_local', local)
+
+    def verrou(contenu):
+        (ancien / 'worker/modeles.json').write_text(json.dumps(contenu))
+    # Le dépôt d'origine de Cohere a disparu : sa version précédente est ignorée.
+    verrou({'whisper': whisper, 'cohere': {'repo': 'disparu/cohere', 'revision': 'x', 'sha256': {}}})
+    assert deploiement.valider(racine, ancien) == ['whisper']
+    # À source égale, un modèle disparu ou modifié bloque toujours.
+    cohere = deploiement.description_modele('cohere')['repo']
+    verrou({'whisper': whisper, 'cohere': {'repo': cohere, 'revision': 'x', 'sha256': {}}})
+    with pytest.raises(FileNotFoundError):
+        deploiement.valider(racine, ancien)
+    verrou({'whisper': {**whisper, 'revision': 'b'}})
+    with pytest.raises(ValueError, match='différentes'):
+        deploiement.valider(racine, ancien)

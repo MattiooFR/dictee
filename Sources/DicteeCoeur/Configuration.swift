@@ -2,14 +2,20 @@ import Foundation
 
 public enum ModeleLocal: String, CaseIterable, Sendable {
     case whisper, parakeet, cohere
+    case cohereNano = "cohere-nano"
+    case tinyasr
 
     public var titre: String {
         switch self {
         case .whisper: return "Whisper Large V3 Turbo"
         case .parakeet: return "Parakeet TDT 0.6B v3"
-        case .cohere: return "Cohere Transcribe · 8 bits"
+        case .cohere: return "Cohere Transcribe 2 · 8 bits"
+        case .cohereNano: return "Cohere Transcribe 2 Nano · 8 bits"
+        case .tinyasr: return "TinyASR · 34 Mo"
         }
     }
+
+    public static var titreComparaison: String { "Mode comparaison (\(allCases.count) modèles)" }
 }
 
 public struct Configuration: Sendable {

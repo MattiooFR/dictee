@@ -21,7 +21,7 @@ func finComparaisonSansCollage() {
                                              progression: { _ in }) { suite.resume(returning: $0) }
     }
     #expect(resultats.map(\.modele) == ModeleLocal.allCases)
-    #expect(resultats.map(\.texte) == ["whisper", "parakeet", "cohere"])
+    #expect(resultats.map(\.texte) == ["whisper", "parakeet", "cohere", "cohere-nano", "tinyasr"])
     let texte: String = await withCheckedContinuation { suite in
         t.transcrire(URL(fileURLWithPath: "/tmp/test.wav")) { suite.resume(returning: (try? $0.get().texte) ?? "") }
     }
@@ -35,7 +35,7 @@ func finComparaisonSansCollage() {
     let c = Coordinateur(racine: temp, donnees: temp, afficherPastille: false)
     let menu = NSMenu(); menu.autoenablesItems = false
     c.menuNeedsUpdate(menu)
-    let titre = "Mode comparaison (3 modèles)"
+    let titre = "Mode comparaison (5 modèles)"
     #expect(menu.item(withTitle: titre)?.state == .off)
     #expect(menu.item(withTitle: titre)?.isEnabled == true)
     menu.performActionForItem(at: menu.indexOfItem(withTitle: titre))
@@ -46,7 +46,7 @@ func finComparaisonSansCollage() {
     #expect(menu.item(withTitle: titre)?.state == .off)
 }
 
-@Test("comparaison réelle d'un WAV avec les trois moteurs", .enabled(if: ProcessInfo.processInfo.environment["DICTEE_TEST_MODELE"] == "1"))
+@Test("comparaison réelle d'un WAV avec tous les moteurs", .enabled(if: ProcessInfo.processInfo.environment["DICTEE_TEST_MODELE"] == "1"))
 @MainActor func comparaisonReelle() async throws {
     let racine = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
     let t = Transcripteur(executable: racine.appendingPathComponent(".venv/bin/python"), arguments: [racine.appendingPathComponent("worker/transcribe.py").path])
@@ -55,11 +55,12 @@ func finComparaisonSansCollage() {
         Comparateur(transcripteur: t).comparer(racine.appendingPathComponent("worker/tests/fixtures/parole.wav"), restaurer: .whisper,
                                              progression: { _ in }) { suite.resume(returning: $0) }
     }
-    #expect(resultats.count == 3)
+    #expect(resultats.count == ModeleLocal.allCases.count)
     for r in resultats {
         #expect(r.erreur == nil)
         #expect(r.texte.lowercased().contains("bonjour"))
-        #expect((r.reponse?.memoireMio ?? 0) > 100)
+        // TinyASR n'utilise pas MLX : aucune mémoire MLX à attendre.
+        if r.modele != .tinyasr { #expect((r.reponse?.memoireMio ?? 0) > 100) }
         #expect((r.reponse?.demarrageSecondes ?? 0) > 0)
     }
 }
@@ -73,8 +74,6 @@ func finComparaisonSansCollage() {
         Comparateur(transcripteur: t).comparer(URL(fileURLWithPath: "/tmp/test.wav"), restaurer: .whisper,
                                              progression: { _ in }) { suite.resume(returning: $0) }
     }
-    #expect(resultats.count == 3)
-    #expect(resultats[0].reponse != nil)
-    #expect(resultats[1].erreur != nil)
-    #expect(resultats[2].reponse != nil)
+    #expect(resultats.count == ModeleLocal.allCases.count)
+    for r in resultats { #expect((r.erreur != nil) == (r.modele == .parakeet)) }
 }
