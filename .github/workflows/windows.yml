@@ -49,7 +49,8 @@ jobs:
           mkdir -p Dictee/tinyasr src
           git -C src init -q
           git -C src remote add origin https://github.com/dkaraush/tinyasr.git
-          git -C src sparse-checkout set --no-cone '/src/' '/include/' '/Cargo.toml' '/LICENSE'
+          # Sans ce réglage, Git Bash change /src/ en chemin Windows.
+          MSYS_NO_PATHCONV=1 git -C src sparse-checkout set --no-cone '/src/' '/include/' '/Cargo.toml' '/LICENSE'
           git -C src fetch -q --depth 1 --filter=blob:none origin "$TINYASR"
           git -C src checkout -q FETCH_HEAD
           (cd src && RUSTFLAGS="-C target-feature=+crt-static" \
