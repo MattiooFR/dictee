@@ -296,6 +296,13 @@ The gap between Whisper and TinyASR is too small to call here. TinyASR's
 [own benchmark](https://dkaraush.github.io/tinyasr/benchmark.html) puts Whisper
 ahead in French (5.46% vs 8.82% on FLEURS).
 
+**On an overloaded Mac**, a large model can take more than a minute to wake up. TinyASR
+then takes over by itself, whichever model is selected: 1 second after you stop speaking
+if the Mac is busy, 4 seconds otherwise, plus a tenth of the audio length, or at once if
+the selected model fails. It runs inside the app, without Python or the GPU. The selected
+model keeps loading and handles the next dictation. `./install.sh` installs TinyASR along
+with Whisper.
+
 TinyASR uses the bundled `worker/lib/libtinyasr.dylib`, built from a pinned commit
 of the [official repository](https://github.com/dkaraush/tinyasr) (Apache 2.0) by
 `worker/construire_tinyasr.sh`. Its hash is checked at every start.

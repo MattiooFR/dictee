@@ -8,7 +8,7 @@ import sys
 import tempfile
 import time
 
-from integrite import manifeste, verifier_paquets
+from integrite import ETAT, etat, manifeste, verifier_paquets
 from moteur import MODELES, description_modele, modele_local
 
 ETIQUETTE = "com.dugmedia.dictee"
@@ -21,6 +21,9 @@ def plist(racine):
         "EnvironmentVariables": {"DICTEE_ROOT": str(racine), "DICTEE_JOURNAL": "1"},
         "RunAtLoad": True,
         "KeepAlive": True,
+        # Sans ce réglage, macOS bride le processeur et le disque des agents : le modèle
+        # met alors des dizaines de secondes à se charger sur un Mac chargé.
+        "ProcessType": "Interactive",
         "Umask": 0o077,
         "StandardOutPath": "/dev/null",
         "StandardErrorPath": "/dev/null",
@@ -40,6 +43,7 @@ def valider(racine, ancien=None):
     worker = racine / 'worker'
     verifier_paquets(worker)
     contenus = {}
+    etats = {}
     attendus = {}
     if ancien:
         ancien_verrou = ancien / 'worker/modeles.json'
@@ -58,9 +62,11 @@ def valider(racine, ancien=None):
         if nom in attendus and attendus[nom] != reference:
             raise ValueError(f'Révision ou empreintes différentes pour {nom}. Vérifier le cache avant mise à jour.')
         contenus[nom] = reference
+        etats[nom] = {'chemin': str(lieu), 'fichiers': etat(lieu, reference['sha256'])}
     if not contenus:
         raise ValueError('Aucun modèle disponible')
     ecrire(worker / 'modeles.json', json.dumps(contenus, indent=2, sort_keys=True).encode())
+    ecrire(worker / ETAT, json.dumps(etats, indent=2, sort_keys=True).encode())
     ecrire(worker / '.version-installee', b'1\n')
     return list(contenus)
 

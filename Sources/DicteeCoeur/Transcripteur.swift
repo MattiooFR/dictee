@@ -19,6 +19,7 @@ public final class Transcripteur: @unchecked Sendable {
         let id: String
         let wav: URL
         let debut: TimeInterval
+        let secours: Bool
         let fini: @MainActor @Sendable (Result<Reponse, ErreurTranscription>) -> Void
     }
     private let executable: URL
@@ -44,6 +45,16 @@ public final class Transcripteur: @unchecked Sendable {
     private var demande: Demande?
     private var envoyee = false
     private var minuteur: DispatchWorkItem?
+    /// Transcription légère prise quand le modèle choisi tarde ou tombe en erreur.
+    private let secours: (@Sendable (URL) throws -> String)?
+    private let preparerSecours: (@Sendable () -> Void)?
+    private let delaiSecours: TimeInterval?
+    private var secoursLance = false
+    private var secoursVain = false
+    /// Erreur du modèle choisi, rendue seulement si le secours échoue aussi.
+    private var erreurEnAttente: ErreurTranscription?
+    /// Demande déjà servie par le secours, dont le modèle choisi rendra encore la réponse.
+    private var abandonnee: String?
     private var dernierUsage = ProcessInfo.processInfo.systemUptime
 
     var identifiantProcessus: Int32? { file.sync { process?.processIdentifier } }
@@ -54,7 +65,10 @@ public final class Transcripteur: @unchecked Sendable {
 
     public init(executable: URL, arguments: [String], delai: TimeInterval = 30,
                 delaiPreparation: TimeInterval = 120, inactivite: TimeInterval = 900,
-                purgeApres: TimeInterval = 60, cacheMo: Int = 512, modele: ModeleLocal = .whisper) {
+                purgeApres: TimeInterval = 60, cacheMo: Int = 512, modele: ModeleLocal = .whisper,
+                delaiSecours: TimeInterval? = nil, preparerSecours: (@Sendable () -> Void)? = nil,
+                secours: (@Sendable (URL) throws -> String)? = nil) {
+        self.secours = secours; self.preparerSecours = preparerSecours; self.delaiSecours = delaiSecours
         self.executable = executable; self.arguments = arguments; self.delai = delai
         self.delaiPreparation = delaiPreparation; self.inactivite = inactivite
         self.modele = modele
@@ -86,6 +100,7 @@ public final class Transcripteur: @unchecked Sendable {
         env["DICTEE_MODEL"] = modele.rawValue
         env["DICTEE_CACHE_MB"] = String(cacheMo)
         p.environment = env
+        p.qualityOfService = .userInitiated // une dictée attend : ne pas passer après les tâches de fond
         p.standardInput = input; p.standardOutput = output
         p.standardError = ProcessInfo.processInfo.environment["DICTEE_JOURNAL"] == "1" ? FileHandle.nullDevice : FileHandle.standardError
         output.fileHandleForReading.readabilityHandler = { [weak self] h in
@@ -117,6 +132,9 @@ public final class Transcripteur: @unchecked Sendable {
             guard demande == nil, chauffe == nil else { return }
             journal(String(format: "réveil : %.1f s depuis le dernier usage",
                            ProcessInfo.processInfo.systemUptime - dernierUsage))
+            if !disponible || Self.macCharge(), let preparerSecours {
+                DispatchQueue.global(qos: .userInitiated).async(execute: preparerSecours)
+            }
             do {
                 if process == nil { try lancer() }
                 else if disponible {
@@ -166,7 +184,8 @@ public final class Transcripteur: @unchecked Sendable {
         file.async { [self] in capture = false; repos() }
     }
 
-    public func transcrire(_ wav: URL,
+    /// `secours: false` pour comparer les modèles : chacun doit répondre lui-même.
+    public func transcrire(_ wav: URL, secours permis: Bool = true,
                            _ fini: @escaping @MainActor @Sendable (Result<Reponse, ErreurTranscription>) -> Void) {
         file.async { [self] in
             guard demande == nil else {
@@ -174,11 +193,56 @@ public final class Transcripteur: @unchecked Sendable {
             }
             generationRepos = UUID()
             demande = Demande(id: UUID().uuidString, wav: wav,
-                              debut: ProcessInfo.processInfo.systemUptime, fini: fini)
-            envoyee = false
+                              debut: ProcessInfo.processInfo.systemUptime,
+                              secours: permis && secours != nil, fini: fini)
+            envoyee = false; secoursLance = false; secoursVain = false; erreurEnAttente = nil
+            armerSecours()
             preparation(!disponible || chauffe != nil)
             do { try lancer(); try envoyerSiPret() }
             catch { echouer(.worker(error.localizedDescription)) }
+        }
+    }
+
+    /// Plus de tâches en attente que les cœurs ne peuvent en servir, en moyenne sur une minute.
+    static func macCharge(_ charge: Double? = nil, coeurs: Int = ProcessInfo.processInfo.activeProcessorCount) -> Bool {
+        var moyennes = [Double](repeating: 0, count: 1)
+        if charge == nil, getloadavg(&moyennes, 1) != 1 { return false }
+        return (charge ?? moyennes[0]) > 1.5 * Double(coeurs)
+    }
+
+    private func armerSecours() {
+        guard let d = demande, d.secours else { return }
+        let delaiSecours = delaiSecours ?? (Self.macCharge() ? 1 : 4)
+        // Un long audio prend plus de temps, même quand tout va bien.
+        file.asyncAfter(deadline: .now() + delaiSecours + AudioWAV.duree(d.wav) * 0.1) { [weak self] in
+            guard let self, demande?.id == d.id else { return }
+            lancerSecours()
+        }
+    }
+
+    private func lancerSecours() {
+        guard let d = demande, d.secours, !secoursLance, let secours else { return }
+        secoursLance = true
+        let debut = ProcessInfo.processInfo.systemUptime
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let texte = (try? secours(d.wav)) ?? ""
+            self?.file.async { [weak self] in
+                guard let self, demande?.id == d.id else { return } // le modèle choisi a répondu avant
+                let secondes = ProcessInfo.processInfo.systemUptime - debut
+                guard !texte.isEmpty else {
+                    journal("secours TinyASR sans résultat")
+                    secoursVain = true
+                    if let erreurEnAttente { conclure(.failure(erreurEnAttente)) }
+                    return
+                }
+                journal(String(format: "secours TinyASR : %.3f s", secondes))
+                // Le modèle choisi continue de se charger, ou finit sa réponse, pour la dictée suivante.
+                if envoyee { abandonnee = d.id }
+                demande = nil; envoyee = false; erreurEnAttente = nil
+                let reponse = Reponse(texte: texte, secondes: secondes, memoireMio: nil, demarrageSecondes: nil)
+                DispatchQueue.main.async { d.fini(.success(reponse)) }
+                repos()
+            }
         }
     }
 
@@ -247,8 +311,13 @@ public final class Transcripteur: @unchecked Sendable {
             do { try envoyerSiPret() } catch { echouer(.workerMort) }
             repos(); return
         }
+        if id == abandonnee {
+            abandonnee = nil
+            if demande == nil { minuteur?.cancel(); minuteur = nil; repos() }
+            return
+        }
         guard let d = demande, d.id == id else { return } // réponse périmée / purge
-        if let erreur = o["error"] as? String { conclure(.failure(.worker(erreur))); return }
+        if let erreur = o["error"] as? String { refuser(.worker(erreur)); return }
         guard let texte = o["text"] as? String else { echouer(.reponseIllisible); return }
         journal(String(format: "demande %@ : total worker %.3f s", id,
                        ProcessInfo.processInfo.systemUptime - d.debut))
@@ -278,7 +347,15 @@ public final class Transcripteur: @unchecked Sendable {
     private func echouer(_ erreur: ErreurTranscription) {
         journal("Le moteur a signalé une erreur")
         terminerProcessus(force: true)
-        conclure(.failure(erreur))
+        refuser(erreur)
+    }
+
+    /// Un échec du modèle choisi n'est rendu que si le secours ne peut rien.
+    private func refuser(_ erreur: ErreurTranscription) {
+        guard let d = demande, d.secours, !secoursVain else { conclure(.failure(erreur)); return }
+        minuteur?.cancel(); minuteur = nil; envoyee = false
+        erreurEnAttente = erreur
+        lancerSecours()
     }
 
     private func repos() {
@@ -315,7 +392,7 @@ public final class Transcripteur: @unchecked Sendable {
                 if p.isRunning { kill(p.processIdentifier, SIGKILL) }
             }
         }
-        process = nil; disponible = false; chauffe = nil; purge = nil; tampon.removeAll()
+        process = nil; disponible = false; chauffe = nil; purge = nil; abandonnee = nil; tampon.removeAll()
     }
 
     public func arreter() {

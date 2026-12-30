@@ -134,3 +134,26 @@ def test_changement_de_source_d_un_modele_ne_bloque_pas_la_mise_a_jour(tmp_path,
     verrou({'whisper': {**whisper, 'revision': 'b'}})
     with pytest.raises(ValueError, match='différentes'):
         deploiement.valider(racine, ancien)
+
+
+def test_controle_rapide_puis_complet_si_un_fichier_bouge(tmp_path, monkeypatch):
+    import os
+    import integrite
+    modele, verrou = tmp_path / 'modele', tmp_path / 'modeles.json'
+    modele.mkdir()
+    poids = modele / 'model.safetensors'
+    poids.write_bytes(b'poids')
+    reference = manifeste('cohere-nano', modele)
+    verrou.write_text(json.dumps({'cohere-nano': reference}))
+    memoire = {'chemin': str(modele), 'fichiers': integrite.etat(modele, reference['sha256'])}
+    (tmp_path / integrite.ETAT).write_text(json.dumps({'cohere-nano': memoire}))
+    lectures = []
+    monkeypatch.setattr(integrite, 'manifeste', lambda *a: lectures.append(a) or manifeste(*a))
+    verifier_modele('cohere-nano', modele, verrou)
+    assert not lectures  # rien n'a bougé : le fichier n'est pas relu
+    os.utime(poids, ns=(1, 1))
+    verifier_modele('cohere-nano', modele, verrou)
+    assert len(lectures) == 1  # date différente, contenu intact : contrôle complet, accepté
+    poids.write_bytes(b'abime')  # même taille, autre contenu
+    with pytest.raises(ValueError, match='modifié'):
+        verifier_modele('cohere-nano', modele, verrou)

@@ -21,9 +21,9 @@ def installer(modele='whisper'):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('modeles', nargs='*', metavar='MODELE',
-                        help=', '.join(MODELES) + ' ou tous (défaut : whisper)')
+                        help=', '.join(MODELES) + ' ou tous (défaut : whisper et tinyasr)')
     args = parser.parse_args()
     if any(m not in [*MODELES, 'tous'] for m in args.modeles):
         parser.error('modèle inconnu : choisir ' + ', '.join(MODELES) + ' ou tous')
-    for modele in (MODELES if 'tous' in args.modeles else args.modeles or ['whisper']):
+    for modele in (MODELES if 'tous' in args.modeles else args.modeles or ['whisper', 'tinyasr']):
         print(f'Modèle local {modele} prêt : ' + installer(modele), flush=True)

@@ -404,6 +404,23 @@ L’écart entre Whisper et TinyASR est trop faible pour les départager ici. Le
 Whisper devant en français (5,46 % de mots faux contre 8,82 % sur FLEURS).
 Whisper reste le seul à utiliser ton vocabulaire personnalisé.
 
+#### Quand le Mac est très chargé
+
+Sur un Mac saturé, un gros modèle peut mettre plus d’une minute à se réveiller. TinyASR
+prend alors le relais tout seul, quel que soit le modèle choisi, et le texte est collé
+comme d’habitude. Le modèle choisi continue de se charger et reprend la main à la dictée
+suivante.
+
+- Le relais part 1 seconde après la fin de la dictée si le Mac est chargé (plus d’une
+  fois et demie ses cœurs en attente), 4 secondes sinon, plus un dixième de la durée de l’audio.
+- Il part aussitôt si le modèle choisi tombe en panne.
+- Il tourne dans l’application, sans Python ni carte graphique. Mesuré avec 168 tâches en
+  attente pour 18 cœurs : 1,6 s pour se charger, puis 0,7 s par dictée (médiane, 232 dictées).
+- Le journal note chaque relais : « secours TinyASR ».
+
+`./install.sh` installe TinyASR avec Whisper. Sans lui, Dictée attend le modèle choisi.
+Le mode comparaison ne l’utilise jamais à la place d’un autre modèle.
+
 Comparer le **même fichier WAV** (mono, PCM 16 bits, 16 kHz) :
 
 ```bash

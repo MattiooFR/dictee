@@ -76,15 +76,17 @@ def test_comparaison_remonte_une_erreur_de_modele(monkeypatch, tmp_path):
         comparer.comparer(tmp_path / 'audio.wav', 'cohere')
 
 
-def test_installeur_sans_argument_reutilise_whisper(tmp_path):
+def test_installeur_sans_argument_reutilise_whisper_et_le_secours(tmp_path):
     import os
     import subprocess
     snap = cache_modele(tmp_path, 'mlx-community/whisper-large-v3-turbo', fichiers=['weights.safetensors'])
+    secours = cache_modele(tmp_path, 'TelegramMessenger/TinyASR', 'models', ['fr-de.tzf.gz', 'silero_vad.onnx.gz'])
     result = subprocess.run([sys.executable, str(Path(__file__).resolve().parents[1] / 'installer_modele.py')],
                             capture_output=True, text=True, timeout=10,
                             env={**os.environ, 'HF_HUB_CACHE': str(tmp_path), 'HF_HUB_OFFLINE': '1'})
     assert result.returncode == 0, result.stderr
     assert str(snap) in result.stdout
+    assert str(secours) in result.stdout
 
 
 def test_tinyasr_range_dans_un_sous_dossier(tmp_path):

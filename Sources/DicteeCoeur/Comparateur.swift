@@ -26,7 +26,7 @@ public final class Comparateur {
                 do {
                     try await transcripteur.basculer(modele)
                     let reponse = try await withCheckedThrowingContinuation { suite in
-                        transcripteur.transcrire(wav) { suite.resume(with: $0) }
+                        transcripteur.transcrire(wav, secours: false) { suite.resume(with: $0) }
                     }
                     resultats.append(.init(modele: modele, reponse: reponse, erreur: nil))
                 } catch {

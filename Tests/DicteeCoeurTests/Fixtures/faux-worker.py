@@ -28,6 +28,8 @@ for line in sys.stdin:
     path = q['path']
     if mode == 'lent' or (mode == 'lent_chemin' and path.endswith('lent.wav')):
         time.sleep(10)
+    if mode == 'reponse_lente' and path.endswith('lent.wav'):
+        time.sleep(0.6)
     if mode == 'meurt':
         sys.exit(3)
     if mode == 'erreur' or (mode == 'erreur_parakeet' and os.environ.get('DICTEE_MODEL') == 'parakeet'):

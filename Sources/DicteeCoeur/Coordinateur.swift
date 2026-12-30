@@ -65,12 +65,23 @@ public final class Coordinateur: NSObject, NSMenuDelegate {
         self.racine = racine
         let config = Configuration.charger(donnees.appendingPathComponent("config.json"))
         configuration = config
+        let tiny = SecoursTinyASR(racine: racine)
+        var preparerSecours: (@Sendable () -> Void)?
+        var secours: (@Sendable (URL) throws -> String)?
+        if let tiny {
+            preparerSecours = { do { try tiny.preparer() } catch { NSLog("Secours TinyASR indisponible") } }
+            secours = { try tiny.transcrire($0) }
+        }
         transcripteur = Transcripteur(
             executable: racine.appendingPathComponent(".venv/bin/python"),
             arguments: [racine.appendingPathComponent("worker/transcribe.py").path],
             delai: Coordinateur.delaiWorker,
+            // Le secours a déjà rendu le texte : laisser le modèle finir de se charger plutôt
+            // que de l'arrêter presque prêt et de tout reprendre à la dictée suivante.
+            delaiPreparation: secours == nil ? 120 : 300,
             inactivite: config.toujoursPret ? 0 : config.inactiviteSecondes,
-            purgeApres: config.purgeSecondes, cacheMo: config.cacheMo, modele: config.modele)
+            purgeApres: config.purgeSecondes, cacheMo: config.cacheMo, modele: config.modele,
+            preparerSecours: preparerSecours, secours: secours)
         historique = Historique(fichier: donnees.appendingPathComponent("historique.jsonl"))
         super.init()
     }
