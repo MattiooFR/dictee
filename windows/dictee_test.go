@@ -81,3 +81,53 @@ func TestRepriseDernierEnregistrement(t *testing.T) {
 		t.Fatal("ordre de reprise")
 	}
 }
+
+func TestChoixDuMoteur(t *testing.T) {
+	racine, dossier := t.TempDir(), t.TempDir()
+	poser := func(i int) {
+		os.MkdirAll(filepath.Join(racine, moteurs[i].code), 0700)
+		for _, f := range moteurs[i].fichiers {
+			os.WriteFile(filepath.Join(racine, moteurs[i].code, f), nil, 0600)
+		}
+	}
+	if moteurs[moteurInitial(dossier, racine)].code != "windows" {
+		t.Fatal("sans fichier, seul le moteur de Windows est prêt")
+	}
+	poser(0)
+	if moteurInitial(dossier, racine) != 0 {
+		t.Fatal("TinyASR est fourni : il passe en premier")
+	}
+	if retenirMoteur(dossier, 1) != nil || moteurInitial(dossier, racine) != 0 {
+		t.Fatal("un moteur absent ne peut pas être choisi au démarrage")
+	}
+	poser(1)
+	if moteurInitial(dossier, racine) != 1 {
+		t.Fatal("choix oublié")
+	}
+	os.Remove(filepath.Join(racine, "cohere", moteurs[1].fichiers[2]))
+	if moteurs[1].manque(racine) != "cohere/"+moteurs[1].fichiers[2] {
+		t.Fatal("fichier manquant non signalé")
+	}
+}
+
+func TestMotsColles(t *testing.T) {
+	s, err := assembler("Aujourd", []byte(`[{"text":"'hui","join":true},{"text":"café"}]`))
+	if err != nil || s != "Aujourd'hui café" {
+		t.Fatal(s, err)
+	}
+	if _, err := assembler("", []byte("{")); err == nil {
+		t.Fatal("réponse illisible acceptée")
+	}
+}
+
+func TestEchantillons(t *testing.T) {
+	f, _ := sauver(t.TempDir(), []byte{0, 0x80, 0, 0x40})
+	e, err := echantillons(f)
+	if err != nil || len(e) != 2 || e[0] != -1 || e[1] != 0.5 {
+		t.Fatal(e, err)
+	}
+	os.WriteFile(f, []byte("court"), 0600)
+	if _, err := echantillons(f); err == nil {
+		t.Fatal("audio illisible accepté")
+	}
+}

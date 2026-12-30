@@ -4,6 +4,7 @@ package main
 import (
 	"bytes"
 	"encoding/binary"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +28,85 @@ const (
 
 func (e etat) terminer(toucheEnfoncee bool, duree time.Duration) bool {
 	return e == ecoute && (!toucheEnfoncee || duree >= limite)
+}
+
+// Un moteur de reconnaissance. Le code est enregistré, le titre est affiché.
+type choixMoteur struct {
+	code, titre string
+	fichiers    []string // à trouver dans le sous-dossier du même nom que le code
+}
+
+var moteurs = []choixMoteur{
+	{"tinyasr", "TinyASR", []string{"tinyasr.dll", "fr-de.tzf.gz", "silero_vad.onnx.gz"}},
+	{"cohere", "Cohere Transcribe 2 Nano", []string{"llama-server.exe",
+		"cohere-transcribe-2.0-nano-Q8_0.gguf", "mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf"}},
+	{"whisper", "Whisper", []string{"whisper-cli.exe", "ggml-base.bin"}},
+	{"windows", "Reconnaissance vocale de Windows", nil},
+}
+
+// Premier fichier manquant du moteur, ou une chaîne vide s'il est prêt.
+func (m choixMoteur) manque(racine string) string {
+	for _, f := range m.fichiers {
+		if _, err := os.Stat(filepath.Join(racine, m.code, f)); err != nil {
+			return m.code + "/" + f
+		}
+	}
+	return ""
+}
+
+// Moteur enregistré, sinon le premier qui est prêt : TinyASR, fourni dans l'archive.
+func moteurInitial(dossier, racine string) int {
+	b, _ := os.ReadFile(filepath.Join(dossier, "moteur.txt"))
+	for i, m := range moteurs {
+		if m.code == strings.TrimSpace(string(b)) && m.manque(racine) == "" {
+			return i
+		}
+	}
+	for i, m := range moteurs {
+		if m.manque(racine) == "" {
+			return i
+		}
+	}
+	return 0
+}
+
+func retenirMoteur(dossier string, i int) error {
+	return os.WriteFile(filepath.Join(dossier, "moteur.txt"), []byte(moteurs[i].code), 0600)
+}
+
+// TinyASR rend des mots ; ceux marqués « join » se collent au précédent.
+func assembler(texte string, morceau []byte) (string, error) {
+	var mots []struct {
+		Text string `json:"text"`
+		Join bool   `json:"join"`
+	}
+	if err := json.Unmarshal(morceau, &mots); err != nil {
+		return texte, err
+	}
+	for _, m := range mots {
+		if texte != "" && !m.Join {
+			texte += " "
+		}
+		texte += m.Text
+	}
+	return texte, nil
+}
+
+// Échantillons entre -1 et 1 d'un WAV écrit par wav().
+func echantillons(fichier string) ([]float32, error) {
+	b, err := os.ReadFile(fichier)
+	if err != nil {
+		return nil, err
+	}
+	if len(b) < 46 || string(b[:4]) != "RIFF" {
+		return nil, errors.New("Audio illisible.")
+	}
+	pcm := b[44:]
+	r := make([]float32, len(pcm)/2)
+	for i := range r {
+		r[i] = float32(int16(binary.LittleEndian.Uint16(pcm[2*i:]))) / 32768
+	}
+	return r, nil
 }
 
 // PCM mono 16 bits. La taille finale dépend du nombre d’octets rendus par waveInReset.

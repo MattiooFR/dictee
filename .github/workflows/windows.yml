@@ -1,0 +1,120 @@
+name: Windows
+
+# Compile Dictée pour Windows, essaie TinyASR et Cohere sur un vrai Windows et prépare l'archive.
+on:
+  push:
+    paths: ['windows/**', '.github/workflows/windows.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  TINYASR: c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+  MODELE_TINYASR: https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models
+  MODELE_COHERE: https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF/resolve/b136349f147af4160b079e667e00601eda37a4a8
+  LLAMA: https://github.com/ggml-org/llama.cpp/releases/download/b13810/llama-b13810-bin-win-cpu-x64.zip
+
+jobs:
+  phrase:
+    # macOS a une voix française, pas la machine Windows.
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - run: |
+          voix=$(say -v '?' | grep fr_FR | grep -m1 -oE '^(Thomas|Jacques|Audrey|Amélie)' || say -v '?' | grep -m1 fr_FR | sed -E 's/ +fr_FR.*//')
+          echo "Voix : $voix"
+          say -v "$voix" -o parole.aiff "Bonjour, ceci est un test de transcription en français."
+          afconvert -f WAVE -d LEI16@16000 -c 1 parole.aiff brut.wav
+          # En-tête simple de 44 octets, comme celui qu'écrit Dictée.
+          python3 -c "import wave; a=wave.open('brut.wav'); b=wave.open('parole.wav','wb'); b.setparams(a.getparams()); b.writeframes(a.readframes(a.getnframes()))"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: parole, path: parole.wav, retention-days: 1 }
+
+  windows:
+    needs: phrase
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with: { go-version: '1.27.4', cache: false }
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: parole, path: essai }
+
+      - name: TinyASR, compilé depuis le dépôt officiel à un commit figé
+        run: |
+          mkdir -p Dictee/tinyasr src
+          git -C src init -q
+          git -C src remote add origin https://github.com/dkaraush/tinyasr.git
+          git -C src sparse-checkout set --no-cone '/src/' '/include/' '/Cargo.toml' '/LICENSE'
+          git -C src fetch -q --depth 1 --filter=blob:none origin "$TINYASR"
+          git -C src checkout -q FETCH_HEAD
+          (cd src && RUSTFLAGS="-C target-feature=+crt-static" \
+            cargo rustc --release --lib --features c-api --crate-type cdylib --target x86_64-pc-windows-msvc)
+          cp src/target/x86_64-pc-windows-msvc/release/tinyasr.dll Dictee/tinyasr/
+          cp src/LICENSE Dictee/tinyasr/LICENCE-tinyasr.txt
+          cp windows/LICENCE-silero.txt Dictee/tinyasr/
+          curl -sSfL --retry 3 -o Dictee/tinyasr/fr-de.tzf.gz "$MODELE_TINYASR/fr-de.tzf.gz"
+          curl -sSfL --retry 3 -o Dictee/tinyasr/silero_vad.onnx.gz "$MODELE_TINYASR/silero_vad.onnx.gz"
+          sha256sum -c - <<'FIN'
+          bad824503ae2250abab9004e36e863746e540209e01200a2294314e185a6b226  Dictee/tinyasr/fr-de.tzf.gz
+          4f4fd094f7d05a852d037c5c190c91fd2c0b87047f4f788da63ad7322e7fbc13  Dictee/tinyasr/silero_vad.onnx.gz
+          FIN
+
+      - name: Cohere Nano et llama.cpp, pour l'essai seulement
+        run: |
+          mkdir -p essai/cohere
+          curl -sSfL --retry 3 -o llama.zip "$LLAMA"
+          for f in cohere-transcribe-2.0-nano-Q8_0.gguf mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf; do
+            curl -sSfL --retry 3 -o "essai/cohere/$f" "$MODELE_COHERE/$f"
+          done
+          sha256sum -c - <<'FIN'
+          569042e4175c4c478a426aed1d6493c658fe41ae4217b60791125d998faa8e88  llama.zip
+          f74c2d3aad7fd4d21a35d4f073c52f773174f23f08e45714310defbc5ca711b7  essai/cohere/cohere-transcribe-2.0-nano-Q8_0.gguf
+          8d63b09ac86cea21f190e35a3e7dabd0a1357499590fa9c7984c6e72c51ef90c  essai/cohere/mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf
+          FIN
+          7z x -y -oessai/cohere llama.zip > /dev/null
+          ls essai/cohere
+          cp -r Dictee/tinyasr essai/
+
+      - name: Tests, avec les vrais moteurs
+        working-directory: windows
+        run: |
+          export DICTEE_ESSAI="$(cygpath -w "$GITHUB_WORKSPACE/essai")"
+          export DICTEE_WAV_ESSAI="$(cygpath -w "$GITHUB_WORKSPACE/essai/parole.wav")"
+          go vet ./...
+          go test -count=1 -v ./...
+
+      - name: Archive
+        run: |
+          (cd windows && go build -trimpath -ldflags="-s -w -H windowsgui" -o ../Dictee/Dictee.exe .)
+          cp LICENSE Dictee/
+          cp windows/README.md Dictee/LISEZMOI.txt
+          mkdir Dictee/source && cp windows/*.go windows/go.mod Dictee/source/
+          7z a -tzip Dictee-Windows-x64-beta.zip Dictee > /dev/null
+          sha256sum Dictee-Windows-x64-beta.zip Dictee/Dictee.exe Dictee/tinyasr/tinyasr.dll
+
+      - name: L'application s'ouvre et reste ouverte
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "Dictee\Dictee.exe" -PassThru
+          Start-Sleep -Seconds 5
+          if ($p.HasExited) { throw "Dictée s'est fermée, code $($p.ExitCode)" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $e = [Windows.Forms.SystemInformation]::VirtualScreen
+          $i = [Drawing.Bitmap]::new($e.Width, $e.Height)
+          [Drawing.Graphics]::FromImage($i).CopyFromScreen($e.Location, [Drawing.Point]::Empty, $e.Size)
+          $i.Save("$PWD\ecran.png")
+          $p.Refresh(); "Fenêtre : $($p.MainWindowTitle)"
+          Stop-Process $p
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Dictee-Windows
+          path: |
+            Dictee-Windows-x64-beta.zip
+            ecran.png
+          retention-days: 14

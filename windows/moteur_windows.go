@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -16,6 +17,15 @@ import (
 var system32 = filepath.Join(os.Getenv("SystemRoot"), "System32")
 
 func systemDLL(nom string) *syscall.LazyDLL { return syscall.NewLazyDLL(filepath.Join(system32, nom)) }
+
+// Dossier de Dictee.exe : les moteurs sont dans ses sous-dossiers.
+var dossierProgramme = sync.OnceValue(func() string {
+	exe, err := os.Executable()
+	if err != nil {
+		return "."
+	}
+	return filepath.Dir(exe)
+})
 
 // Le moteur de reconnaissance installé avec la langue française de Windows
 // fonctionne en local. Le chemin du WAV est une donnée, jamais du code.
@@ -36,27 +46,33 @@ try {
 } finally { $r.Dispose() }
 `
 
-func moteur(fichier string, utiliserWhisper bool) (string, error) {
+func moteur(fichier string, choix choixMoteur) (string, error) {
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Minute)
 	defer stop()
-	exe, err := os.Executable()
-	if err != nil {
-		return "", err
+	racine := dossierProgramme()
+	if f := choix.manque(racine); f != "" {
+		return "", errors.New(f + " absent. Consulte le guide.")
 	}
-	dir := filepath.Join(filepath.Dir(exe), "whisper")
-	cli := filepath.Join(dir, "whisper-cli.exe")
+	dir := filepath.Join(racine, choix.code)
 	var cmd *exec.Cmd
-	if utiliserWhisper {
-		if _, err := os.Stat(cli); err != nil {
-			return "", errors.New("whisper/whisper-cli.exe absent. Consulte le guide.")
+	switch choix.code {
+	case "tinyasr", "cohere":
+		var texte string
+		var err error
+		if choix.code == "tinyasr" {
+			texte, err = tinyasr(dir, fichier)
+		} else {
+			texte, err = transcrireCohere(ctx, dir, fichier)
 		}
-		modele := filepath.Join(dir, "ggml-base.bin")
-		if _, err := os.Stat(modele); err != nil {
-			return "", errors.New("Modèle whisper/ggml-base.bin absent.")
+		if err != nil {
+			return "", errors.New(choix.titre + " ne répond pas. Choisis un autre moteur.")
 		}
-		cmd = exec.CommandContext(ctx, cli, "-m", modele, "-l", "fr", "-nt", "-np", "-f", fichier)
+		return strings.Join(strings.Fields(texte), " "), nil
+	case "whisper":
+		cmd = exec.CommandContext(ctx, filepath.Join(dir, "whisper-cli.exe"), "-m", filepath.Join(dir, "ggml-base.bin"),
+			"-l", "fr", "-nt", "-np", "-f", fichier)
 		cmd.Dir = dir
-	} else {
+	default:
 		ps := filepath.Join(system32, "WindowsPowerShell", "v1.0", "powershell.exe")
 		cmd = exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-Command", reconnaissance)
 		cmd.Env = append(os.Environ(), "DICTEE_WAV="+fichier)
@@ -66,9 +82,9 @@ func moteur(fichier string, utiliserWhisper bool) (string, error) {
 	sortie, err := cmd.Output()
 	if err != nil {
 		if cmd.ProcessState != nil && cmd.ProcessState.ExitCode() == 42 {
-			return "", errors.New("Installe la reconnaissance vocale française ou Whisper (voir le guide).")
+			return "", errors.New("Installe la reconnaissance vocale française ou choisis TinyASR.")
 		}
-		return "", errors.New("Moteur indisponible. Consulte le guide pour installer Whisper.")
+		return "", errors.New("Moteur indisponible. Choisis TinyASR.")
 	}
 	return strings.Join(strings.Fields(strings.TrimPrefix(string(sortie), "\ufeff")), " "), nil
 }

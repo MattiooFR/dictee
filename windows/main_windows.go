@@ -34,17 +34,17 @@ const (
 	boutonCopier   = 101
 	boutonReprise  = 102
 	boutonFichiers = 103
-	caseWhisper    = 104
+	listeMoteurs   = 104
 )
 
 var (
-	fenetre, statut, copie, reprise, whisper, police, instance uintptr
-	phase                                                      etat
-	enregistrement                                             *micro
-	debut                                                      time.Time
-	dossier, attente, dernier                                  string
-	resultats                                                  = make(chan resultat, 1)
-	disponible                                                 bool
+	fenetre, statut, copie, reprise, liste, police, instance uintptr
+	phase                                                    etat
+	enregistrement                                           *micro
+	debut                                                    time.Time
+	dossier, attente, dernier                                string
+	resultats                                                = make(chan resultat, 1)
+	disponible                                               bool
 )
 
 type resultat struct {
@@ -61,7 +61,7 @@ func message(s string) {
 	user.NewProc("SetWindowTextW").Call(statut, uintptr(unsafe.Pointer(ptr(s))))
 }
 func etatBoutons() {
-	for id, actif := range map[uintptr]bool{copie: dernier != "" && phase == repos, whisper: phase == repos, reprise: phase == repos && enAttente(attente) != ""} {
+	for id, actif := range map[uintptr]bool{copie: dernier != "" && phase == repos, liste: phase == repos, reprise: phase == repos && enAttente(attente) != ""} {
 		var v uintptr
 		if actif {
 			v = 1
@@ -73,19 +73,33 @@ func controle(cl, texte string, x, y, w, h, id uintptr) uintptr {
 	style := uintptr(0x50000000)
 	if cl == "BUTTON" {
 		style |= 0x10000
-		if id == caseWhisper {
-			style |= 3
-		} // BS_AUTOCHECKBOX
+	}
+	if cl == "COMBOBOX" {
+		style |= 0x210003 // CBS_DROPDOWNLIST, défilement, accès au clavier
 	}
 	c, _, _ := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(ptr(cl))), uintptr(unsafe.Pointer(ptr(texte))), style, x, y, w, h, fenetre, id, instance, 0)
 	user.NewProc("SendMessageW").Call(c, 0x30, police, 1)
 	return c
 }
+func moteurChoisi() int {
+	i, _, _ := user.NewProc("SendMessageW").Call(liste, 0x147, 0, 0) // CB_GETCURSEL
+	return min(int(uint32(i)), len(moteurs)-1)
+}
+func remplirMoteurs() {
+	for _, m := range moteurs {
+		titre := "Moteur : " + m.titre
+		if m.manque(dossierProgramme()) != "" {
+			titre += " (à installer, voir le guide)"
+		}
+		user.NewProc("SendMessageW").Call(liste, 0x143, 0, uintptr(unsafe.Pointer(ptr(titre)))) // CB_ADDSTRING
+	}
+	user.NewProc("SendMessageW").Call(liste, 0x14e, uintptr(moteurInitial(dossier, dossierProgramme())), 0) // CB_SETCURSEL
+}
 func lancer(fichier string, pcm []byte) {
 	phase = traitement
 	etatBoutons()
 	message("Transcription locale en cours…")
-	choix, _, _ := user.NewProc("SendMessageW").Call(whisper, 0xf0, 0, 0) // BM_GETCHECK
+	choix := moteurs[moteurChoisi()]
 	go func() {
 		r := resultat{auto: fichier == ""}
 		if r.auto {
@@ -95,7 +109,7 @@ func lancer(fichier string, pcm []byte) {
 			}
 		}
 		if r.err == nil {
-			r.texte, r.err = transcrire(fichier, func(wav string) (string, error) { return moteur(wav, choix == 1) })
+			r.texte, r.err = transcrire(fichier, func(wav string) (string, error) { return moteur(wav, choix) })
 			if r.err != nil && r.texte == "" {
 				r.err = errors.New(r.err.Error() + " Audio conservé dans En-attente.")
 			}
@@ -174,6 +188,17 @@ func gerer(hwnd uintptr, id uint32, w, l uintptr) uintptr {
 		}
 	case 0x0111: // WM_COMMAND
 		switch w & 0xffff {
+		case listeMoteurs:
+			if w>>16 == 1 { // CBN_SELCHANGE
+				i := moteurChoisi()
+				if f := moteurs[i].manque(dossierProgramme()); f != "" {
+					message("Il manque " + f + ". Le guide explique comment l’installer.")
+				} else if retenirMoteur(dossier, i) != nil {
+					message("Choix gardé jusqu’à la fermeture seulement.")
+				} else {
+					message("Prêt avec " + moteurs[i].titre + ".")
+				}
+			}
 		case boutonCopier:
 			if dernier != "" && copier(hwnd, dernier) {
 				message("Texte copié.")
@@ -253,7 +278,8 @@ func main() {
 	controle("STATIC", "Maintiens F8 dans ton éditeur, parle, puis relâche.", 20, 18, 495, 25, 0)
 	controle("STATIC", "Le texte est collé à l’endroit actif. Limite de 3 minutes.", 20, 45, 495, 25, 0)
 	statut = controle("STATIC", "Prêt. Tu peux réduire cette fenêtre.", 20, 86, 495, 70, 0)
-	whisper = controle("BUTTON", "Utiliser Whisper local (à installer séparément)", 20, 163, 490, 28, caseWhisper)
+	liste = controle("COMBOBOX", "", 20, 160, 490, 200, listeMoteurs)
+	remplirMoteurs()
 	copie = controle("BUTTON", "Copier le texte", 20, 210, 142, 38, boutonCopier)
 	reprise = controle("BUTTON", "Réessayer le dernier", 174, 210, 185, 38, boutonReprise)
 	controle("BUTTON", "Mes fichiers", 371, 210, 140, 38, boutonFichiers)
