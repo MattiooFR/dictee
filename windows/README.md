@@ -49,6 +49,9 @@ sur ton PC ; aucune clé API ni abonnement ne sont nécessaires.
    **cohere-transcribe-2.0-nano-Q8_0.gguf** et **mmproj-cohere-transcribe-2.0-nano-Q8_0.gguf**.
 4. Relance Dictée et choisis **Cohere Transcribe 2 Nano**. La première dictée attend le chargement du modèle.
 
+Si Cohere ne répond pas, installe le composant gratuit de Microsoft dont llama.cpp peut avoir besoin,
+[Visual C++ Redistributable x64](https://aka.ms/vs/17/release/vc_redist.x64.exe), puis relance Dictée.
+
 Dictée lance llama-server, qui n’écoute que sur ton PC, avec une clé tirée au hasard, et le ferme en quittant.
 
 ### Installer Whisper

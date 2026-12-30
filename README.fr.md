@@ -1,9 +1,9 @@
 # Dictée
 
-[Télécharger la bêta Windows x64](https://github.com/MattiooFR/dictee/releases/tag/windows-v0.1.0-beta.1)
+[Télécharger la bêta Windows x64](https://github.com/MattiooFR/dictee/releases/tag/windows-v0.2.0-beta.1)
 
 **Sur Windows ?** Consulte le [guide de la bêta Windows x64](windows/README.md).
-Maintiens **F8** pour dicter en français avec le moteur Windows ou Whisper local.
+Maintiens **F8** pour dicter en français. TinyASR est fourni ; Cohere Transcribe 2 Nano, Whisper et le moteur de Windows sont au choix.
 Cette première version reste à valider sur PC. Le guide ci-dessous concerne le Mac.
 
 *[English version](README.md)*

@@ -1,9 +1,9 @@
 # Dictée
 
-[Download the Windows x64 beta](https://github.com/MattiooFR/dictee/releases/tag/windows-v0.1.0-beta.1)
+[Download the Windows x64 beta](https://github.com/MattiooFR/dictee/releases/tag/windows-v0.2.0-beta.1)
 
 **Windows user?** See the [Windows x64 beta guide (French)](windows/README.md).
-Hold **F8** for French dictation with local Windows speech recognition or Whisper.
+Hold **F8** for French dictation. TinyASR is included; Cohere Transcribe 2 Nano, Whisper and Windows speech recognition are optional.
 The beta still needs testing on a PC. The instructions below cover macOS.
 
 Hold **Right ⌘**, speak and release. Pressing another key after the 250 ms
